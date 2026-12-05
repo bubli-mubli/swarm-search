@@ -20,7 +20,7 @@ export async function hasBinary(name) {
 }
 
 export class ProviderError extends Error {
-  constructor(message, { provider, cause, stderr, status } = {}) {
+  constructor(message, { provider, cause, stderr, stdout, status } = {}) {
     super(message);
     this.name = 'ProviderError';
     this.provider = provider;
@@ -28,6 +28,7 @@ export class ProviderError extends Error {
     this.status = status;
     this.cause = cause;
     this.stderr = stderr;
+    if (stdout) this.stdout = stdout;
   }
 }
 
@@ -133,7 +134,7 @@ export function runProcess(cmd, args, { input, timeoutMs = 180_000, env, signal 
     child.on('close', (code) => {
       if (inputError) finish(reject, new ProviderError(`${cmd} stdin: ${inputError.message}`, { cause: inputError, stderr }));
       else if (code === 0) finish(resolve, { stdout, stderr });
-      else finish(reject, new ProviderError(`${cmd} exited with code ${code}`, { stderr: stderr || stdout }));
+      else finish(reject, new ProviderError(`${cmd} exited with code ${code}`, { stderr: stderr || stdout, stdout: stderr && stdout }));
     });
 
     if (input != null) child.stdin.end(input);

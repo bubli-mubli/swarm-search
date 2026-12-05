@@ -34,9 +34,10 @@ function orderFilesProviders(available) {
 
 export const byId = Object.fromEntries(PROVIDERS.map((p) => [p.id, p]));
 
-export async function detectAvailable({ mode } = {}) {
-  const flags = await Promise.all(PROVIDERS.map((p) => Promise.resolve(p.detect()).catch(() => false)));
-  const available = PROVIDERS.filter((_, i) => flags[i]);
+export async function detectAvailable({ mode, kind } = {}) {
+  const candidates = kind ? PROVIDERS.filter((p) => p.kind === kind) : PROVIDERS;
+  const flags = await Promise.all(candidates.map((p) => Promise.resolve(p.detect()).catch(() => false)));
+  const available = candidates.filter((_, i) => flags[i]);
   return mode === 'files' ? orderFilesProviders(available) : orderRouterChain(available);
 }
 

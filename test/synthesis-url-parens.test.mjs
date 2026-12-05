@@ -223,28 +223,32 @@ test('FAILS_ON_OLD 1307 review: a real part suffix does not authorize a differen
 });
 
 test('FAILS_ON_OLD 1307 review: a follow-up can cite across adjacent file fragments', async t => {
+  const dir = await mkdtemp('.file-fallback-1307-');
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'boundary.txt');
+  await writeFile(path, `${'first '.repeat(750)}\n${'second '.repeat(750)}\n`);
   const f = fixture(t, { available: ['arcodex-cli'], limits: { shardChars: 8_000, fixedShardChars: 8_000 } });
   const complete = t.mock.method(byId['arcodex-cli'], 'complete', async request => {
     assert.equal(request.web, false);
     if (request.system.startsWith('You audit')) return { text: '{"followups":["Check the fragment boundary"]}' };
     if (request.system.startsWith('You are the synthesizer')) throw new Error('fixture connection refused');
-    const seesFirst = /^ +174\|/m.test(request.prompt);
-    const seesSecond = /^ +175\|/m.test(request.prompt);
+    const seesFirst = /^ +1\|/m.test(request.prompt);
+    const seesSecond = /^ +2\|/m.test(request.prompt);
     if (request.prompt.includes('files of relevant shards')) {
       assert.ok(seesFirst && seesSecond, 'the follow-up sees both sides of the boundary');
-      return { text: '## Findings\n- FOLLOWUP_BOUNDARY (base.mjs:174-175)\n## Not found\n- none' };
+      return { text: '## Findings\n- FOLLOWUP_BOUNDARY (boundary.txt:1-2)\n## Not found\n- none' };
     }
     assert.notEqual(seesFirst, seesSecond, 'the initial worker only sees one side');
-    return { text: '## Findings\n- SHARD_BOUNDARY (base.mjs:174-175)\n## Not found\n- none' };
+    return { text: '## Findings\n- SHARD_BOUNDARY (boundary.txt:1-2)\n## Not found\n- none' };
   });
-  const result = await within(t, swarmSearch({ ...f.options, rounds: 2, round2: 'gaps' }));
+  const result = await within(t, swarmSearch({ ...f.options, paths: [path], rounds: 2, round2: 'gaps' }));
   assertRaw(result, 'synthesis');
   assert.equal(complete.mock.callCount(), 5, 'two workers, audit, follow-up, synthesis');
   assert.equal(result.report.sourceCheck.verified, 1);
   assert.equal(result.report.sourceCheck.total, 1);
   const summary = result.markdown.split('## Raw worker reports')[0];
   assert.match(summary, /FOLLOWUP_BOUNDARY[^\n]*\[1\]/);
-  assert.match(summary, /^1\. base\.mjs:174-175\b/m);
+  assert.match(summary, /^1\. boundary\.txt:1-2\b/m);
   assert.doesNotMatch(summary, /SHARD_BOUNDARY/);
 });
 

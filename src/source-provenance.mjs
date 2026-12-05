@@ -1,22 +1,29 @@
 // Preserve raw worker diagnostics, but do not feed unavailable findings back to models.
-const FAILURE_STATUSES = new Set(['timeout', 'http_error', 'rate_limit', 'auth', 'parse_error', 'unknown_error']);
+const FAILURE_STATUSES = new Set(['timeout', 'http_error', 'rate_limit', 'auth', 'auth_error', 'network_error', 'parse_error', 'unknown_error']);
 
 // Normalize CLI/API diagnostics at the shared worker boundary. This does not decide retries.
 export function sourceFailure(error) {
-  const text = `${error?.message || error || ''} ${error?.stderr || ''}`;
+  const text = `${error?.message || error || ''} ${error?.stderr || ''} ${error?.stdout || ''}`;
   const code = Number(error?.status) || Number(text.match(/\b(?:HTTP|status:?|code:?)\s*(\d{3})\b/i)?.[1]);
+  const diagnostics = `${text} ${error?.code || ''} ${error?.cause?.code || ''}`;
   let status;
   if (code === 401 || code === 403) status = 'auth';
   else if (code === 402 || code === 429) status = 'rate_limit';
   else if (code >= 400 && code <= 599) status = 'http_error';
+  else if (/\bagy exited with code 41\b|\bplease set an auth method\b|\bauthentication required\b|\blogin required\b|\bnot logged in\b/i.test(text)) status = 'auth_error';
   else if (error?.name === 'TimeoutError' || error?.name === 'AbortError' ||
-    /timed?\s*out|timeout|ETIMEDOUT/i.test(`${text} ${error?.code || ''} ${error?.cause?.code || ''}`)) status = 'timeout';
+    /timed?\s*out|timeout|ETIMEDOUT/i.test(diagnostics)) status = 'timeout';
   else if (/rate.?limit|too many requests|quota|resource_exhausted|insufficient (?:credits|balance|funds)/i.test(text)) status = 'rate_limit';
-  else if (/unauth|forbidden|authentication|authorization|login required|log in|not logged in|credentials? (?:expired|invalid|missing)|invalid (?:api.?key|token)/i.test(text)) status = 'auth';
+  else if (/unauth|forbidden|authentication|authorization|log in|credentials? (?:expired|invalid|missing)|invalid (?:api.?key|token)/i.test(text)) status = 'auth';
   else if (error instanceof SyntaxError || error?.cause instanceof SyntaxError ||
     /(?:could not|cannot|failed to) parse|non[- ]JSON|invalid JSON|HTML response instead of an answer/i.test(text)) status = 'parse_error';
+  else if (/\b(?:ECONNRESET|ECONNREFUSED|EPIPE|ENETUNREACH|EHOSTUNREACH|ENOTFOUND|EAI_AGAIN|UND_ERR_SOCKET)\b|fetch failed|network (?:error|failure|unreachable)|connection (?:reset|refused)/i.test(diagnostics)) status = 'network_error';
   else status = 'unknown_error';
   return { status, ...(code >= 400 && code <= 599 ? { http_status: code } : {}) };
+}
+
+export function sourceOutcomeReason({ status, http_status }) {
+  return status + (http_status ? ` (HTTP ${http_status})` : '');
 }
 
 export function workerSourceResult(result) {
@@ -48,10 +55,11 @@ export function sourceOutcomes(reports) {
     const attempts = report.sourceAttempts || [];
     const finalIndex = attempts.findLastIndex(a => a.provider === report.provider);
     const previous = attempts.filter((_, i) => i !== finalIndex).map(a => ({ worker_id: report.id, provider: a.provider, model: a.model,
-      source_url: null, ...a.sourceResult }));
+      source_url: null, ...a.sourceResult, ...(a.skipped ? { skipped: true } : {}) }));
     const final = report.sourceResults || [report.sourceResult ||
       (report.ok ? workerSourceResult(report) : sourceFailure(report.error))];
-    return [...previous, ...final.map(s => ({ worker_id: report.id, provider: report.provider, model: report.model, ...s }))];
+    return [...previous, ...final.map(s => ({ worker_id: report.id, provider: report.provider, model: report.model, ...s,
+      ...(attempts[finalIndex]?.skipped ? { skipped: true } : {}) }))];
   });
 }
 
@@ -73,8 +81,8 @@ export function sourceOutcomesNote(reports, russian = false) {
   const summary = summarizeSources(reports);
   const reasons = Object.entries(summary.reasons).map(([reason, count]) => `${reason}=${count}`).join(', ');
   const heading = russian ? '## Результаты источников' : '## Source outcomes';
-  const rows = sourceOutcomes(reports).map(s => `- Worker ${s.worker_id} (${s.provider}${s.model ? `:${s.model}` : ''}): ${s.status}` +
-    (s.http_status ? ` (HTTP ${s.http_status})` : '') + (s.source_url ? ` — ${s.source_url}` : ''));
+  const rows = sourceOutcomes(reports).map(s => `- Worker ${s.worker_id} (${s.provider}${s.model ? `:${s.model}` : ''}): ${sourceOutcomeReason(s)}` +
+    (s.skipped ? (russian ? ' — пропущен' : ' — skipped') : '') + (s.source_url ? ` — ${s.source_url}` : ''));
   return `\n\n${heading}\nfound=${summary.found}, empty=${summary.empty}, failed=${summary.failed}` +
     (reasons ? ` (${reasons})` : '') +
     (summary.failed ? (russian ? '\nОтвет неполный: отказы источников не означают пустой результат.'
