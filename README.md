@@ -270,6 +270,10 @@ an API provider; a pool with only those three CLIs fails with an error.
 
 `swarm_providers` lists usable backends.
 
+Over stdio, search progress and warnings go to stderr, even when a request includes
+a progress token. Stdout carries JSON-RPC replies only. A failed search returns a
+tool result with `isError: true` without closing the session.
+
 ### CLI
 
 ```bash
@@ -279,6 +283,10 @@ swarm-search run "is Bun ready for production?" --provider mixed --rounds 2 --ro
 swarm-search run "..." --json           # full report with per-worker output
 swarm-search doctor                   # free installation/config/network diagnostics
 ```
+
+`run` sends progress and warnings to stderr. Stdout contains the final Markdown
+by default, or one JSON object (`markdown` and `report`) with `--json`. If all
+workers fail, `run` exits nonzero and leaves stdout empty.
 
 `doctor` prints one line per check: `ok`, `warn`, `not configured` or `fail`, with a
 `fix:` command for anything needing attention. It checks Node against `package.json`

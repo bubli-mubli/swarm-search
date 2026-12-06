@@ -212,7 +212,7 @@ export async function handleMessage(msg, session = createSession(), { signal } =
 // ---- stdio ----
 export function serveStdio() {
   const write = (obj) => process.stdout.write(JSON.stringify(obj) + '\n');
-  const session = createSession({ notify: write });
+  const session = createSession();
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
   rl.on('line', (line) => {
     const trimmed = line.trim();
