@@ -33,12 +33,16 @@ export const DEFAULTS = {
   rankChars: Number(process.env.SWARM_RANK_CHARS) || 480_000,
   // Пауза перед повтором после 429.
   retryBackoffMs: Number(process.env.SWARM_RETRY_BACKOFF_MS) || 1500,
+  maxRetries: 4,
 };
 
 // Таймер адаптера недостаточен: complete() может не завершиться даже после abort.
 // Отдельно прекращаем ожидание и отменяем работу; поздний reject остаётся обработанным.
 async function withDeadline(run, timeoutMs, signal, label) {
   if (signal?.aborted) throw signal.reason || new Error('cancelled');
+  const timeoutError = () => Object.assign(new Error(`${label} timed out after ${Math.ceil(timeoutMs)}ms`),
+    { code: 'ETIMEDOUT', timeoutMs: Math.ceil(timeoutMs) });
+  if (timeoutMs <= 0) throw timeoutError();
   const controller = new AbortController();
   let rejectDeadline;
   const deadline = new Promise((_, reject) => { rejectDeadline = reject; });
@@ -48,8 +52,7 @@ async function withDeadline(run, timeoutMs, signal, label) {
   };
   const onAbort = () => stop(signal.reason || new Error('cancelled'));
   signal?.addEventListener('abort', onAbort, { once: true });
-  const timer = setTimeout(() => stop(Object.assign(new Error(`${label} timed out after ${timeoutMs}ms`),
-    { code: 'ETIMEDOUT', timeoutMs })), timeoutMs);
+  const timer = setTimeout(() => stop(timeoutError()), Math.ceil(timeoutMs));
   try {
     const work = Promise.resolve().then(() => {
       if (controller.signal.aborted) throw controller.signal.reason;
@@ -287,9 +290,9 @@ const isUseful = (r) => r.ok && r.sourceResult?.status !== 'ok_empty' && r.text.
 
 // Падение, которое стоит повторить на другом провайдере: 402/429/5xx, таймаут, лимиты и квоты CLI.
 export function isRetryable(err, outcome = sourceFailure(err)) {
+  const status = Number(err?.status ?? outcome.http_status);
+  if (status >= 400 && status <= 599) return status === 402 || status === 429 || status >= 500;
   if (['auth_error', 'network_error', 'timeout'].includes(outcome.status)) return true;
-  const status = outcome.http_status ?? Number(err?.status);
-  if (status === 402 || status === 429 || status >= 500) return true;
   return /timed out|\b(?:HTTP|status:?|code:?)\s*(?:402|429|5\d\d)\b|rate.?limit|too many requests|quota|resource_exhausted|overloaded|failed to start|exited with code 127|insufficient (?:credits|balance|funds)/i.test(
     `${err?.message || ''} ${err?.stderr || ''}`,
   );
@@ -620,6 +623,20 @@ export async function swarmSearch(opts) {
   const round2Mode = opts.round2 === 'critique' || (!opts.round2 && DEFAULTS.round2 === 'critique') ? 'critique' : 'gaps';
   const timeoutMs = Number(opts.timeoutMs) || DEFAULTS.timeoutMs;
   const signal = opts.signal;
+  let networkDeadline;
+  let retriesLeft = DEFAULTS.maxRetries;
+  const remainingMs = () => Math.max(0, (networkDeadline ??= performance.now() + timeoutMs) - performance.now());
+  const takeRetry = async (error, outcome, callSignal) => {
+    const rateLimited = outcome.http_status === 429 || /rate.?limit|too many requests|\b429\b/i.test(error?.message);
+    const pause = error?.retryAfterMs ?? (rateLimited ? DEFAULTS.retryBackoffMs : 0);
+    if (callSignal?.aborted) throw callSignal.reason || new Error('cancelled');
+    if (retriesLeft <= 0 || pause >= remainingMs()) return false;
+    if (pause > 0) await delay(pause, undefined, { signal: callSignal });
+    if (callSignal?.aborted) throw callSignal.reason || new Error('cancelled');
+    if (retriesLeft <= 0 || remainingMs() <= 0) return false;
+    retriesLeft -= 1;
+    return true;
+  };
   const throwIfCancelled = () => {
     if (signal?.aborted) throw new Error('cancelled');
   };
@@ -702,13 +719,15 @@ export async function swarmSearch(opts) {
     const callSignal = limits.signal ?? signal;
     const callTimeoutMs = Math.min(timeoutMs, limits.timeoutMs ?? timeoutMs);
     let emptyResponse;
+    let retryFailure;
     for (const { provider, model } of mode === 'files' ? [slot, ...slots, ...fallbacks] : [slot]) {
       if (failures.has(provider.id)) continue;
       throwIfCancelled();
       if (callSignal?.aborted) throw callSignal.reason || new Error('cancelled');
+      if (retryFailure && !await takeRetry(retryFailure.error, retryFailure.outcome, callSignal)) break;
       try {
         const res = await withDeadline(boundedSignal => provider.complete({ ...job, model,
-          timeoutMs: callTimeoutMs, signal: boundedSignal }), callTimeoutMs, callSignal, `${stage}: ${provider.id}`);
+          timeoutMs: callTimeoutMs, signal: boundedSignal }), Math.min(callTimeoutMs, remainingMs()), callSignal, `${stage}: ${provider.id}`);
         throwIfCancelled();
         if (!res || typeof res.text !== 'string') throw new SyntaxError('provider response text must be a string');
         const sourceResult = workerSourceResult(res);
@@ -730,6 +749,8 @@ export async function swarmSearch(opts) {
         attempts.push(attempt);
         failures.set(provider.id, attempt);
         if (callSignal?.aborted) throw Object.assign(err, { sourceAttempts: attempts.filter(a => a.stage === stage) });
+        if (attempt.sourceResult.http_status && !isRetryable(err, attempt.sourceResult)) break;
+        retryFailure = { error: err, outcome: attempt.sourceResult };
         progress(`${stage}: ${provider.id} failed, trying next offline provider`);
       }
     }
@@ -804,14 +825,11 @@ export async function swarmSearch(opts) {
         (outcome.http_status === 429 || /quota|resource_exhausted|failed to start|exited with code 127|\b429\b/i.test(details))) {
         webDown.set(id, outcome);
       }
-      if (index + 1 === queue.length) {
+      if (index + 1 === queue.length || (!cached && !await takeRetry(error, outcome, callSignal))) {
         if (res) return res;
         throw Object.assign(error, { sourceAttempts });
       }
       if (!cached) serviceCalls.push(res || { error });
-      if (!cached && (outcome.http_status === 429 || /rate.?limit|too many requests|\b429\b/i.test(error?.message))) {
-        await delay(DEFAULTS.retryBackoffMs, undefined, { signal: callSignal });
-      }
       throwIfCancelled();
       if (worker && index === 0) retried += 1;
       progress(`${label}: ${id} ${cached ? 'skipped' : 'failed'} (${sourceOutcomeReason(outcome)}), retrying on ${queue[index + 1].provider.id}`);
@@ -824,7 +842,7 @@ export async function swarmSearch(opts) {
   const synthesize = (request, stage, stepTimeoutMs) => withDeadline(stepSignal =>
     complete(synthCandidates, request, stage, false, {
       signal: stepSignal, timeoutMs: Math.min(timeoutMs, DEFAULTS.synthesisAttemptTimeoutMs),
-    }), Math.min(timeoutMs, stepTimeoutMs), signal, stage);
+    }), Math.min(remainingMs(), stepTimeoutMs), signal, stage);
 
   // Запускает список заданий на воркерах и превращает результаты в отчёты.
   const runJobs = async (jobs, concurrency, stage) => {
@@ -843,7 +861,9 @@ export async function swarmSearch(opts) {
         { system: job.system, prompt: job.prompt, web: job.web }, `${stage} worker ${i + 1}`, true);
       const sourced = workerSources(res);
       const workerStatus = ['ok', 'ok_empty'].includes(res.sourceResult.status) ? res.status : 'unavailable';
-      const checked = await verifyWorkerSources(sourced.text, { timeoutMs, signal, sources: res.sources, status: workerStatus });
+      const checked = await withDeadline(verificationSignal => verifyWorkerSources(sourced.text, {
+        timeoutMs, signal: verificationSignal, sources: res.sources, status: workerStatus,
+      }), remainingMs(), signal, `${stage} worker ${i + 1}: source verification`);
       return { ...res, ...sourced, ...checked,
         status: sourceStatus(checked.facts, ['unavailable', 'partial'].includes(workerStatus) ? workerStatus : sourced.status) };
     });

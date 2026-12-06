@@ -20,12 +20,13 @@ export async function hasBinary(name) {
 }
 
 export class ProviderError extends Error {
-  constructor(message, { provider, cause, stderr, stdout, status } = {}) {
+  constructor(message, { provider, cause, stderr, stdout, status, retryAfterMs } = {}) {
     super(message);
     this.name = 'ProviderError';
     this.provider = provider;
     // HTTP-статус ответа API: по нему рой решает, повторять ли задание на другом провайдере.
     this.status = status;
+    if (retryAfterMs !== undefined) this.retryAfterMs = retryAfterMs;
     this.cause = cause;
     this.stderr = stderr;
     if (stdout) this.stdout = stdout;
@@ -142,6 +143,13 @@ export function runProcess(cmd, args, { input, timeoutMs = 180_000, env, signal 
   });
 }
 
+function retryAfterDelay(value) {
+  const header = value?.trim();
+  if (/^\d+$/.test(header)) return Number(header) * 1000;
+  const timestamp = /^[a-z]{3}[ ,]/i.test(header) ? Date.parse(header) : NaN;
+  return Number.isFinite(timestamp) ? Math.max(0, timestamp - Date.now()) : undefined;
+}
+
 // POST JSON с таймаутом, возвращает распарсенный ответ или бросает ProviderError.
 export async function postJson(url, { headers = {}, body, timeoutMs = 180_000, signal, provider }) {
   const controller = new AbortController();
@@ -157,7 +165,9 @@ export async function postJson(url, { headers = {}, body, timeoutMs = 180_000, s
     });
     const text = await res.text();
     if (!res.ok) {
-      throw new ProviderError(`${provider}: HTTP ${res.status} ${text.slice(0, 500)}`, { provider, status: res.status });
+      throw new ProviderError(`${provider}: HTTP ${res.status} ${text.slice(0, 500)}`, {
+        provider, status: res.status, retryAfterMs: retryAfterDelay(res.headers?.get('retry-after')),
+      });
     }
     try {
       return JSON.parse(text);
