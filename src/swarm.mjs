@@ -298,6 +298,13 @@ export function isRetryable(err, outcome = sourceFailure(err)) {
   );
 }
 
+function isModelUnavailable(error, outcome) {
+  const status = Number(error?.status) || outcome.http_status;
+  return status === 503 || (!status && /нет\s+(?:доступных\s+)?каналов|\bno\s+(?:available\s+)?channels\b/iu.test(
+    `${error?.message || error || ''} ${error?.stderr || ''} ${error?.stdout || ''}`,
+  ));
+}
+
 const isUrl = (ref) => /^https?:\/\//i.test(ref);
 const parsePathRef = (ref) => {
   const m = ref.match(/^(.*):(\d+)(?:[-–](\d+))?$/);
@@ -652,7 +659,11 @@ export async function swarmSearch(opts) {
   const selection = { mode, remote: opts.remote, includeFallbacks: automatic };
   const pool = await resolveProviders(opts.provider, selection);
   // В auto модель переопределяет основной слот; fallback использует модель своего провайдера.
-  let slots = pool.map((s, i) => ({ provider: s.provider, model: s.model ?? ((!automatic || i === 0) ? opts.model : undefined) ?? s.provider.defaultModel }));
+  let slots = pool.map((slot, index) => ({
+    provider: slot.provider,
+    model: slot.model ?? ((!automatic || index === 0) ? opts.model : undefined) ?? slot.provider.defaultModel,
+    explicitModel: slot.model !== undefined,
+  }));
   const skippedProviders = [];
   if (mode === 'files') {
     // В шардах код и конфиги пользователя: провайдер, у которого веб не выключается, стал бы каналом утечки.
@@ -692,7 +703,8 @@ export async function swarmSearch(opts) {
     slots = sandboxed;
   }
   if (mode === 'serp') return serpSearch({ query, ...serpRequest, slots, signal, timeoutMs });
-  const pick = (i) => slots[automatic ? 0 : i % slots.length];
+  const slotIndex = index => automatic ? 0 : index % slots.length;
+  const pick = index => slots[slotIndex(index)];
 
   const synthAutomatic = opts.synthProvider ? ['', 'auto'].includes(opts.synthProvider.trim()) : automatic;
   const synthPool = opts.synthProvider
@@ -703,6 +715,13 @@ export async function swarmSearch(opts) {
   if (mode === 'files' && synth.provider.webAlwaysOn) throw new Error(`files mode: synthesis on ${synth.provider.id} cannot run without web access; choose --synth-provider auto or an offline provider`);
   if (opts.remote && synth.provider.localFiles) throw new Error(`remote clients: synthesis on ${synth.provider.id} can read the server's disk`);
   synth.model = opts.synthModel ?? synth.model ?? synth.provider.defaultModel;
+  const compatible = ({ provider }) => (mode !== 'files' || !provider.webAlwaysOn) && (!opts.remote || !provider.localFiles);
+  const workerSpec = opts.provider || process.env.SWARM_PROVIDER || '';
+  const workerModelList = workerSpec.includes(',') && slots.length > 1;
+  const synthModelFallbacks = (opts.synthProvider || workerSpec).includes(',')
+    ? synthPool.slice(1).filter(slot => compatible(slot) && (opts.synthProvider ? slot.model !== undefined : slot.explicitModel))
+    : [];
+  const hasModelFallbacks = synthModelFallbacks.length > 0 || (workerModelList && slots.some(slot => slot.explicitModel));
 
   const languageHint = opts.language ? `\nAnswer language: ${opts.language}.` : '';
   // Служебные вызовы (план, аудит, синтез) — для подсчёта расхода; воркеры считаются по своим отчётам.
@@ -718,10 +737,14 @@ export async function swarmSearch(opts) {
   const call = async (slot, job, stage, limits = {}) => {
     const callSignal = limits.signal ?? signal;
     const callTimeoutMs = Math.min(timeoutMs, limits.timeoutMs ?? timeoutMs);
+    const { modelFallbacks = [] } = limits;
+    const queue = mode === 'files' ? [slot, ...slots, ...fallbacks] : [slot];
+    const unavailableProviders = new Set();
+    let usingModelFallbacks = false;
     let emptyResponse;
     let retryFailure;
-    for (const { provider, model } of mode === 'files' ? [slot, ...slots, ...fallbacks] : [slot]) {
-      if (failures.has(provider.id)) continue;
+    for (const [index, { provider, model }] of queue.entries()) {
+      if (failures.has(provider.id) || unavailableProviders.has(provider.id)) continue;
       throwIfCancelled();
       if (callSignal?.aborted) throw callSignal.reason || new Error('cancelled');
       if (retryFailure && !await takeRetry(retryFailure.error, retryFailure.outcome, callSignal)) break;
@@ -747,11 +770,20 @@ export async function swarmSearch(opts) {
           error: String(err.message || err), stderr: err.stderr, status: err.status,
           sourceResult: err.sourceResult ?? sourceFailure(err) };
         attempts.push(attempt);
-        failures.set(provider.id, attempt);
+        const modelUnavailable = hasModelFallbacks && isModelUnavailable(err, attempt.sourceResult);
+        if (modelUnavailable && index === 0 && modelFallbacks.length) {
+          queue.splice(1, queue.length - 1, ...modelFallbacks);
+          usingModelFallbacks = true;
+        }
+        if (!modelUnavailable) failures.set(provider.id, attempt);
+        else if (!usingModelFallbacks) unavailableProviders.add(provider.id);
         if (callSignal?.aborted) throw Object.assign(err, { sourceAttempts: attempts.filter(a => a.stage === stage) });
         if (attempt.sourceResult.http_status && !isRetryable(err, attempt.sourceResult)) break;
         retryFailure = { error: err, outcome: attempt.sourceResult };
-        progress(`${stage}: ${provider.id} failed, trying next offline provider`);
+        if (usingModelFallbacks) {
+          const next = queue[index + 1];
+          if (next) progress(`${stage}: ${provider.id}:${model} failed, trying ${next.provider.id}:${next.model}`);
+        } else progress(`${stage}: ${provider.id} failed, trying next offline provider`);
       }
     }
     // Preserve offline fallback attempts, but exhaustion cannot turn a successful empty worker into a failure.
@@ -759,9 +791,11 @@ export async function swarmSearch(opts) {
       failures.delete(emptyResponse.provider);
       return { ...emptyResponse, sourceAttempts: attempts.filter(a => a.stage === stage) };
     }
-    const reasons = [...failures.values()].map((a) => `- ${a.provider}: ${a.error}${a.stderr ? `\n${a.stderr}` : ''}`);
+    const stageAttempts = attempts.filter(a => a.stage === stage);
+    const failedAttempts = hasModelFallbacks ? new Set([...failures.values(), ...stageAttempts]) : failures.values();
+    const reasons = [...failedAttempts].map(a => `- ${a.provider}: ${a.error}${a.stderr ? `\n${a.stderr}` : ''}`);
     throw Object.assign(new Error(`files mode: all offline providers failed; check installation, login or quota.\n${reasons.join('\n')}`),
-      { sourceAttempts: attempts.filter(a => a.stage === stage), sourceResult: failures.get(slot.provider.id)?.sourceResult });
+      { sourceAttempts: stageAttempts, sourceResult: failures.get(slot.provider.id)?.sourceResult ?? stageAttempts[0]?.sourceResult });
   };
 
   const webDown = new Map();
@@ -776,11 +810,13 @@ export async function swarmSearch(opts) {
   const complete = async (candidates, request, label, worker = false, limits = {}) => {
     const callSignal = limits.signal ?? signal;
     if (mode === 'files') return call(candidates[0], request, label, limits);
+    const { modelFallbacks = [] } = limits;
     const seen = new Set();
     const unique = slot => !seen.has(slot.provider.id) && seen.add(slot.provider.id);
     const queue = candidates.filter(unique);
     const sourceAttempts = [];
     const synthesizing = label.startsWith('synthesis');
+    let usingModelFallbacks = false;
     for (let index = 0; index < queue.length; index++) {
       throwIfCancelled();
       if (callSignal?.aborted) throw callSignal.reason || new Error('cancelled');
@@ -810,18 +846,23 @@ export async function swarmSearch(opts) {
         }
       } else if (synthesizing) synthesisAttempts.push({ stage: label, ...attempt });
 
+      const modelUnavailable = hasModelFallbacks && error && isModelUnavailable(error, outcome);
+      if (modelUnavailable && index === 0 && modelFallbacks.length) {
+        queue.splice(1, queue.length - 1, ...modelFallbacks);
+        usingModelFallbacks = true;
+      }
       const missingLogin = outcome.status === 'auth_error';
       const budgetExhausted = outcome.http_status === 402;
       const opaqueAgyExit = id === 'agy-cli' && outcome.status === 'unknown_error' && /^agy exited with code 1\b/.test(error?.message);
-      if (callSignal?.aborted || (error && !cached && !opaqueAgyExit && !isRetryable(error, outcome))) {
+      if (callSignal?.aborted || (error && !cached && !opaqueAgyExit && !(usingModelFallbacks && modelUnavailable) && !isRetryable(error, outcome))) {
         throw Object.assign(error, { sourceAttempts });
       }
       if (missingLogin || budgetExhausted) webDown.set(id, outcome);
-      if (mode === 'web' && (missingLogin || opaqueAgyExit || (synthesizing && budgetExhausted))) {
+      if (!usingModelFallbacks && mode === 'web' && (missingLogin || opaqueAgyExit || (synthesizing && budgetExhausted))) {
         queue.push(...(await cliFallbacks()).filter(unique));
       }
       const details = `${error?.message || ''} ${error?.stderr || ''}`;
-      if (!webDown.has(id) && index + 1 < queue.length &&
+      if (!modelUnavailable && !webDown.has(id) && index + 1 < queue.length &&
         (outcome.http_status === 429 || /quota|resource_exhausted|failed to start|exited with code 127|\b429\b/i.test(details))) {
         webDown.set(id, outcome);
       }
@@ -835,30 +876,33 @@ export async function swarmSearch(opts) {
       progress(`${label}: ${id} ${cached ? 'skipped' : 'failed'} (${sourceOutcomeReason(outcome)}), retrying on ${queue[index + 1].provider.id}`);
     }
   };
-  const synthCandidates = [synth, ...synthPool.filter(s => s.provider.id !== synth.provider.id &&
-    (mode !== 'files' || !s.provider.webAlwaysOn) && (!opts.remote || !s.provider.localFiles))
+  const synthCandidates = [synth, ...synthPool.filter(s => s.provider.id !== synth.provider.id && compatible(s))
     .slice(0, synthAutomatic ? undefined : 1).map(s => ({ provider: s.provider, model: s.model ?? s.provider.defaultModel }))];
   // Потолок цепочки включает запасных провайдеров и паузы; каждая попытка получает свой таймер.
   const synthesize = (request, stage, stepTimeoutMs) => withDeadline(stepSignal =>
     complete(synthCandidates, request, stage, false, {
-      signal: stepSignal, timeoutMs: Math.min(timeoutMs, DEFAULTS.synthesisAttemptTimeoutMs),
+      signal: stepSignal, timeoutMs: Math.min(timeoutMs, DEFAULTS.synthesisAttemptTimeoutMs), modelFallbacks: synthModelFallbacks,
     }), Math.min(remainingMs(), stepTimeoutMs), signal, stage);
 
   // Запускает список заданий на воркерах и превращает результаты в отчёты.
   const runJobs = async (jobs, concurrency, stage) => {
     const tasks = jobs.map((job, i) => async () => {
       const slot = pick(i);
+      const index = slotIndex(i);
+      const modelFallbacks = workerModelList
+        ? [...slots.slice(index + 1), ...slots.slice(0, index)].filter(candidate => candidate.explicitModel)
+        : [];
       if (mode === 'files') {
-        const res = await call(slot, job, `${stage} worker ${i + 1}`);
+        const res = await call(slot, job, `${stage} worker ${i + 1}`, { modelFallbacks });
         const checked = { ...res, ...await verifyWorkerSources(res.text, { timeoutMs, signal, mode }) };
-        if (res.provider === slot.provider.id) return checked;
+        if (res.provider === slot.provider.id && res.model === slot.model) return checked;
         retried += 1;
         return { ...checked, retriedFrom: slot.provider.id };
       }
       // Фейловер: один повтор на следующем слоте пула с другим провайдером.
       const alt = slots.map((_, k) => slots[(i + 1 + k) % slots.length]).find((s) => s.provider.id !== slot.provider.id);
       const res = await complete(automatic ? slots : [slot, ...(alt ? [alt] : [])],
-        { system: job.system, prompt: job.prompt, web: job.web }, `${stage} worker ${i + 1}`, true);
+        { system: job.system, prompt: job.prompt, web: job.web }, `${stage} worker ${i + 1}`, true, { modelFallbacks });
       const sourced = workerSources(res);
       const workerStatus = ['ok', 'ok_empty'].includes(res.sourceResult.status) ? res.status : 'unavailable';
       const checked = await withDeadline(verificationSignal => verifyWorkerSources(sourced.text, {
@@ -1176,7 +1220,7 @@ export async function swarmSearch(opts) {
     skippedNote +
     ` · ${elapsed}s · ${usageLine(usage)}_`;
 
-  const attemptsNote = mode === 'files' && failures.size
+  const attemptsNote = mode === 'files' && (failures.size || (hasModelFallbacks && attempts.some(attempt => !attempt.ok)))
     ? '\n\nProvider attempts:\n' + attempts.map((a) =>
       `- ${a.stage}: ${a.provider}:${a.model} — ${a.ok ? 'ok' : `${a.error}${a.stderr ? `\n${a.stderr}` : ''}`}`).join('\n')
     : '';
