@@ -3,11 +3,12 @@ import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 const cli = fileURLToPath(new URL('../bin/swarm-search.mjs', import.meta.url));
@@ -67,24 +68,27 @@ if (input.includes('You are the synthesizer')) {
     '\\n- Assigned shard only: ' + scoped + '; originals: ' + originals + '\\n' + outside}));
 }
 `, { mode: 0o700 });
-  return { path: corpus, marker, tmp, connections: () => connections, env: { PATH: bin, HOME: home, TMPDIR: tmp } };
+  return { dir, bin, path: corpus, documents, outsidePath, marker, tmp, connections: () => connections,
+    env: { PATH: bin, HOME: home, TMPDIR: tmp } };
 }
 
 const query = 'What is the value of the acceptance marker?';
 
-async function runCli(t, { path, env }) {
-  const { stdout } = await exec(process.execPath, [cli, 'run', query, '--mode', 'files', '--paths', path,
-    '--workers', '2', '--rounds', '1', '--provider', 'gemini-cli', '--rank', 'off', '--json'], { env, timeout: 10_000 });
+async function runCli(t, { path, env, provider = 'gemini-cli' }) {
+  const { stdout, stderr } = await exec(process.execPath, [cli, 'run', query, '--mode', 'files', '--paths', path,
+    '--workers', '2', '--rounds', '1', '--provider', provider, '--rank', 'off', '--json'], { env, timeout: 10_000 });
   t.diagnostic('CLI exit=0');
   const { report, markdown } = JSON.parse(stdout);
-  return { report, answer: markdown };
+  return { report, answer: markdown, stdout, stderr };
 }
 
-async function runMcp(t, { path, env }) {
+async function runMcp(t, { path, env, provider = 'gemini-cli', expectError = false }) {
   const child = spawn(process.execPath, [cli, 'mcp'], { env, timeout: 10_000 });
   t.after(() => child.kill());
   const closed = once(child, 'close');
   const lines = createInterface({ input: child.stdout });
+  const stdout = [];
+  lines.on('line', line => stdout.push(line));
   let stderr = '';
   child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
   const send = message => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
@@ -102,13 +106,14 @@ async function runMcp(t, { path, env }) {
   await request(1, 'initialize', { protocolVersion: '2025-03-26' });
   send({ method: 'notifications/initialized' });
   const result = await request(2, 'tools/call', { name: 'swarm_search', arguments: {
-    query, mode: 'files', paths: [path], workers: 2, rounds: 1, provider: 'gemini-cli', rank: 'off',
+    query, mode: 'files', paths: [path], workers: 2, rounds: 1, provider, rank: 'off',
   } });
   child.stdin.end();
   assert.equal((await closed)[0], 0, stderr);
   t.diagnostic('MCP exit=0');
-  assert.notEqual(result.isError, true, result.content[0]?.text);
-  return { report: result.structuredContent, answer: result.content[0].text };
+  assert.equal(result.isError === true, expectError, result.content[0]?.text);
+  assert.equal(stdout.length, 2, 'MCP stdout contains only the two JSON-RPC responses');
+  return { report: result.structuredContent, answer: result.content[0].text, stdout: stdout.join('\n'), stderr };
 }
 
 for (const [route, run] of Object.entries({ CLI: runCli, MCP: runMcp })) {
@@ -125,5 +130,143 @@ for (const [route, run] of Object.entries({ CLI: runCli, MCP: runMcp })) {
     assert.match(answer, /Synthesis has host access: false/);
     for (const worker of report.workers) assert.match(worker.text, /Assigned shard only: true; originals: false/);
     assert.deepEqual(await readdir(probe.tmp), [], 'temporary shard and adapter files must be removed');
+  });
+}
+
+const unavailableSandbox = {
+  'missing bubblewrap': `import fs from 'node:fs/promises';
+import children from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
+import { fileURLToPath } from 'node:url';
+const missing = fileURLToPath(new URL('./missing-bwrap', import.meta.url));
+const executable = path => path === '/usr/bin/bwrap' ? missing : path;
+const { access } = fs;
+const { spawn } = children;
+fs.access = (path, ...args) => access(executable(path), ...args);
+children.spawn = (path, ...args) => spawn(executable(path), ...args);
+syncBuiltinESMExports();`,
+  'non-Linux': `Object.defineProperty(process, 'platform', { value: 'darwin' });`,
+};
+
+async function preload(probe, code) {
+  const file = join(probe.dir, 'preload.mjs');
+  await writeFile(file, code);
+  probe.env.NODE_OPTIONS = `--import=${pathToFileURL(file).href}`;
+}
+
+const transports = {
+  claude: {
+    id: 'anthropic', key: 'ANTHROPIC_API_KEY', header: 'x-api-key',
+    model: 'claude-fixture', origin: 'https://api.anthropic.com', endpoint: '/v1/messages',
+    response: text => ({ content: [{ type: 'text', text }] }),
+  },
+  codex: {
+    id: 'openai', key: 'OPENAI_API_KEY', header: 'authorization', prefix: 'Bearer ',
+    model: 'gpt-fixture', origin: 'https://api.openai.com', endpoint: '/v1/responses',
+    response: text => ({ output_text: text }),
+  },
+  gemini: {
+    id: 'google', key: 'GEMINI_API_KEY', header: 'x-goog-api-key',
+    model: 'gemini-fixture', origin: 'https://generativelanguage.googleapis.com',
+    endpoint: '/v1beta/models/gemini-fixture:generateContent',
+    response: text => ({ candidates: [{ content: { parts: [{ text }] } }] }),
+  },
+};
+
+async function authenticatedModel(t, probe, cliName, sandbox = '') {
+  const transport = transports[cliName];
+  const key = 'local-fixture-not-a-cloud-key';
+  const requests = [];
+  const server = createHttpServer(async (request, response) => {
+    const auth = request.headers[transport.header] === `${transport.prefix || ''}${key}`;
+    if (request.method !== 'POST' || request.url !== transport.endpoint || !auth) {
+      response.writeHead(401).end('{}');
+      return;
+    }
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const input = Buffer.concat(chunks).toString();
+    const payload = JSON.parse(input);
+    const synthesis = input.includes('You are the synthesizer');
+    const docs = probe.documents.filter(doc => input.includes(doc.line));
+    requests.push({ synthesis, docs: docs.map(doc => doc.name), tools: payload.tools,
+      leaked: input.includes(probe.marker) || input.includes(probe.outsidePath), model: payload.model });
+    if (payload.tools || (!synthesis && docs.length !== 1)) {
+      response.writeHead(400).end('{}');
+      return;
+    }
+    const text = synthesis ? 'Paper boat is blue [1].\n## Sources\n1. blue.txt:1' :
+      `## Findings\n- ${docs[0].line} (${docs[0].name}:1)`;
+    response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(transport.response(text)));
+  });
+  await once(server.listen(0, '127.0.0.1'), 'listening');
+  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
+  await preload(probe, `${sandbox}
+const fetchDirect = globalThis.fetch;
+globalThis.fetch = (url, options) => {
+  if (url !== ${JSON.stringify(transport.origin + transport.endpoint)}) throw new Error('unexpected inference endpoint');
+  return fetchDirect(${JSON.stringify(`http://127.0.0.1:${server.address().port}${transport.endpoint}`)}, options);
+};`);
+  probe.env[transport.key] = key;
+  probe.env[`SWARM_${transport.id.toUpperCase()}_MODEL`] = transport.model;
+  probe.env.SWARM_TIMEOUT_MS = '1700';
+  await writeFile(join(probe.bin, cliName), `#!${process.execPath}
+setInterval(() => {}, 1000);
+`, { mode: 0o700 });
+  return { requests, transport };
+}
+
+for (const [route, run, cliName, sandbox] of [
+  ['CLI', runCli, 'claude', ''],
+  ['MCP', runMcp, 'claude', ''],
+  ['CLI', runCli, 'codex', unavailableSandbox['missing bubblewrap']],
+  ['MCP', runMcp, 'gemini', unavailableSandbox['non-Linux']],
+]) {
+  test(`FAILS_ON_OLD: ${route} files reaches authenticated ${cliName} inference${sandbox ? ' without a CLI sandbox' : ''}`,
+    { timeout: 15_000 }, async t => {
+      const probe = await fixture(t);
+      const { requests, transport } = await authenticatedModel(t, probe, cliName, sandbox);
+      const provider = route === 'MCP' && cliName === 'claude' ? 'auto' : `${cliName}-cli:${transport.model}`;
+      const { report, answer, stdout, stderr } = await run(t, { ...probe, provider });
+      assert.equal(report.synthesisFailure, undefined);
+      assert.equal(report.synthesis.provider, transport.id);
+      assert.deepEqual(report.workers.map(worker => [worker.ok, worker.provider]), [[true, transport.id], [true, transport.id]]);
+      assert.equal(requests.length, 3);
+      assert.deepEqual(requests.filter(request => !request.synthesis).map(request => request.docs).sort(),
+        [['blue.txt'], ['red.txt']]);
+      assert.equal(requests.at(-1).synthesis, true);
+      assert.ok(requests.every(request => !request.tools && !request.leaked));
+      if (cliName !== 'gemini') assert.ok(requests.every(request => request.model === transport.model));
+      assert.match(answer, /Paper boat is blue/);
+      assert.doesNotMatch(stderr, /files provider attempt:.*: (?:claude|codex|gemini)-cli/);
+      assert.doesNotMatch(stdout, /files provider attempt:|files model transport:/);
+      assert.equal(probe.connections(), 0);
+    });
+}
+
+for (const [condition, mock] of Object.entries(unavailableSandbox)) {
+  const unavailable = /files mode unavailable: .*Linux.*bubblewrap|files mode unavailable: .*\/usr\/bin\/bwrap/;
+  test(`FAILS_ON_OLD: CLI files fails closed before provider execution with ${condition}`, { timeout: 15_000 }, async t => {
+    const probe = await fixture(t);
+    await preload(probe, mock);
+    await assert.rejects(runCli(t, probe), error => {
+      assert.equal(error.code, 1);
+      assert.equal(error.stdout, '');
+      assert.match(error.stderr, unavailable);
+      assert.match(error.stderr, /API provider/);
+      assert.doesNotMatch(error.stderr, /collecting files|files provider attempt:/);
+      return true;
+    });
+    assert.equal(probe.connections(), 0);
+  });
+
+  test(`FAILS_ON_OLD: MCP files fails closed before provider execution with ${condition}`, { timeout: 15_000 }, async t => {
+    const probe = await fixture(t);
+    await preload(probe, mock);
+    const { answer, stderr } = await runMcp(t, { ...probe, expectError: true });
+    assert.match(answer, unavailable);
+    assert.match(answer, /API provider/);
+    assert.doesNotMatch(stderr, /collecting files|files provider attempt:/);
+    assert.equal(probe.connections(), 0);
   });
 }
