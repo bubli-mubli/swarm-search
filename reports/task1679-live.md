@@ -78,6 +78,10 @@ run_live
 - `node --test test/files-*.test.mjs`: код `0`, 21/21, включая неизменённые проверки изоляции CLI и MCP.
 - В новых сценариях с сетью сохранены `--clearenv`, PID/user namespaces и проверки недоступности оригинала, файлов рядом с рантаймом, в домашнем каталоге и рядом с разрешёнными настройками. Конфиг/логин монтируются как отдельные `--ro-bind`, без копий; `/work` только для чтения, логи пула в tmpfs. CLI без подходящих файлов сохраняют отдельный сетевой namespace.
 
+## Повторная проверка после отказа ревью
+
+- Чистый detached worktree `main` (`0c41899fa1836bc50f617d00866ef216e16ef90f`), без изменений ветки: `node --test test/synthesis-url-parens.test.mjs` → код `0`, 44/44. Тест `1307: files format failure checks references against each worker’s displayed slice` прошёл.
+
 `COMMIT` — ревизия исходников в живом прогоне.
 
 ENV_PROBLEM=На ветке при `SWARM_TIMEOUT_MS=18000`: `round 1 worker 1: arcodex-cli timed out after 18000ms`, CLI exit 1; причина второго отказа не раскрыта. Установленный прямой `codex login status`: exit 1, `Not logged in`, файла входа нет.
