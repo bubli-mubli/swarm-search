@@ -37,3 +37,56 @@ found=0, empty=0, failed=4 (unknown_error=3, auth_error=1)
 | `claude` | `claude auth status` без файлов → `1`, `loggedIn=false`; только с `.claude/.credentials.json` → `0`, `loggedIn=true` (`claude.ai`). Добавление `.claude.json` ничего не меняет. `claude -p --tools '' --setting-sources ''` с локальной фикстурой: `--unshare-net` → `124`, ноль POST; `--share-net` → `124`, четыре POST `/v1/messages` (повторы на `401`). | `.claude/.credentials.json`; `.claude.json` и пользовательские settings не нужны для штатного lean-режима. Сеть нужна для инференса. |
 
 Целевые проверки: `node --test tests/files-engine-isolation.test.mjs` и `node --test test/files-*.test.mjs`. Порог: живой ответ ветки на том же файле при сбое `main`, обе группы тестов зелёные, проверка недоступности посторонних файлов сервера не ослаблена. Полный `npm test` не запускается.
+
+## Повтор с одинаковым сетевым бюджетом
+
+Первая веточная попытка той же команды из раздела «Чистый `main`» (CLI из ветки, `SWARM_TIMEOUT_MS=18000`) вернула `1`, stdout пуст. Ошибка: `round 1 worker 1: arcodex-cli timed out after 18000ms`. В `files` это общий бюджет, поэтому до следующего провайдера не дошло. TLS-проба без авторизации через настроенный туннель вернула `0` и на хосте, и в `bwrap --share-net` (`TLSv1.3`).
+
+Следующий прогон: один `swarm-search run` на каждой ревизии, сначала на чистом `main`, затем на `2531fd3c2cb18fb425e729ce12fa9f4a90eff86f`. Постоянные настройки CLI и домашние каталоги не менялись.
+
+```bash
+run_live() {
+  timeout 145s env -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u OPENROUTER_API_KEY -u GEMINI_API_KEY -u GOOGLE_API_KEY \
+    SWARM_TIMEOUT_MS=115000 SWARM_RETRY_BACKOFF_MS=5 \
+    swarm-search run 'How does pipeline_lock.py handle a stale lock?' \
+    --mode files --paths "$HOME/agent-hq/repos/investments/pipeline_lock.py" \
+    --workers 1 --rounds 1 --provider arcodex-cli --rank off --json
+}
+(cd "$HOME/agent-hq/repos/swarm-search" && run_live)
+
+cd "$HOME/agent-hq/workspaces/nika/1679"
+cli_bin=$(mktemp -d "$PWD/.scratch/task1679-cli.XXXXXX")
+trap 'if test -L "$cli_bin/swarm-search"; then unlink "$cli_bin/swarm-search"; fi; rmdir "$cli_bin"' EXIT
+ln -s "$PWD/bin/swarm-search.mjs" "$cli_bin/swarm-search"
+export PATH="$cli_bin:$PATH"
+run_live
+```
+
+- `main`: код `1`, 5 с, stdout пуст. Те же ошибки `execvp`, Bun и `/proc/self/exe`, что и с 18-секундным бюджетом.
+- Ветка: код `0`, 56 с; после неуспешной попытки `arcodex-cli` воркер и синтезатор отработали через установленный `claude-cli`. Статус воркера `ok`, ответ соответствует проверке mtime, PID и перезаписи в `pipeline_lock.py:29`.
+- Источник второго отказа `arcodex-cli` не определён: успешный CLI-прогон выводит только сообщение о переключении, `round 1 worker 1: arcodex-cli failed, trying next offline provider`. Он не засчитан как успешная живая проверка Arcodex.
+
+Первые 300 символов ответа ветки (`markdown` из `--json`):
+
+```text
+**Direct answer:** Per Worker 1's reading of `pipeline_lock.py`, a lock is stale and gets overwritten in three cases: its file is at least `stale_sec` old (default 2 hours), its PID no longer exists under `/proc`, or its contents are corrupt or unreadable. Reclaiming is a plain overwrite with no ato
+```
+
+## Регрессия и изоляция
+
+- Итоговый `tests/files-engine-isolation.test.mjs` на снимке `094559f`: код `1`, старые 3 сценария зелёные, новые 3 падают из-за отсутствия `proxy.mjs`, `.credentials.json` и `config.toml` в песочнице. На исправлении: код `0`, 6/6.
+- `node --test test/files-*.test.mjs`: код `0`, 21/21, включая неизменённые проверки изоляции CLI и MCP.
+- В новых сценариях с сетью сохранены `--clearenv`, PID/user namespaces и проверки недоступности оригинала, файлов рядом с рантаймом, в домашнем каталоге и рядом с разрешёнными настройками. Конфиг/логин монтируются как отдельные `--ro-bind`, без копий; `/work` только для чтения, логи пула в tmpfs. CLI без подходящих файлов сохраняют отдельный сетевой namespace.
+
+`COMMIT` — ревизия исходников в живом прогоне.
+
+ENV_PROBLEM=На ветке при `SWARM_TIMEOUT_MS=18000`: `round 1 worker 1: arcodex-cli timed out after 18000ms`, CLI exit 1; причина второго отказа не раскрыта. Установленный прямой `codex login status`: exit 1, `Not logged in`, файла входа нет.
+
+ENGINE_ACTUAL=codex
+COMMIT=2531fd3c2cb18fb425e729ce12fa9f4a90eff86f
+BRANCH=hq/nika/1679
+FILES_CHANGED=src/providers/base.mjs, tests/files-engine-isolation.test.mjs, reports/task1679-live.md, reports/task1679-step0.md (относительно main)
+TESTS=node --test tests/files-engine-isolation.test.mjs (6/6); node --test test/files-*.test.mjs (21/21)
+FAILED_TESTS=0
+FAILS_ON_OLD=true
+OPEN_QUESTIONS=Причина отказа живого Arcodex? По умолчанию оставить штатное переключение на Claude.
