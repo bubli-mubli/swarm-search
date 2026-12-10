@@ -101,15 +101,17 @@ timeout --kill-after=8s 145s env -i HOME="$HOME" PATH="$cli_bin" \
 
 Код CLI `0`, 37 с. Воркер `claude-cli` — `ok`; ответ объясняет проверку PID, возраста mtime и перезапись stale lock, в ответе 7 ссылок, сверенных с показанным срезом. Синтезатор дошёл до `synthesis format correction`, но модель снова вернула неверный формат: `SYNTHESIS_FORMAT`, `Invalid citation number or range`. Поэтому ответ выдан через fallback по отчётам воркера. Дополнительная проверка отсутствия `synthesisFailure` не прошла; требование задачи (ответ и код CLI `0`) выполнено. Живой Arcodex в этом повторном прогоне не проверялся.
 
-`COMMIT` — ревизия исходников в живом прогоне.
+## Закрытие условия ревью
 
-ENV_PROBLEM=На ветке при `SWARM_TIMEOUT_MS=18000`: `round 1 worker 1: arcodex-cli timed out after 18000ms`, CLI exit 1; причина второго отказа не раскрыта. Установленный прямой `codex login status`: exit 1, `Not logged in`, файла входа нет.
+Единственный полный `npm test` запущен после целевых и живой проверки, потому что ревью отказало на полном наборе. На `8a211462726658229e90781561227e23f940e8f6` (исходники те же, что на `7db605e`) код `0`, 323/323, пропусков и падений нет. Неизменённый 1307 прошёл и в полном наборе: расхождение actual=`synthesis`, expected=`synthesis format correction` из отказа закрыто.
+
+`COMMIT` — ревизия исправленных исходников в живом прогоне; последующие коммиты меняют только этот отчёт.
 
 ENGINE_ACTUAL=codex
-COMMIT=2531fd3c2cb18fb425e729ce12fa9f4a90eff86f
+COMMIT=7db605e7cedccff690af613e75c8e67c7e87a8b4
 BRANCH=hq/nika/1679
-FILES_CHANGED=src/providers/base.mjs, tests/files-engine-isolation.test.mjs, reports/task1679-live.md, reports/task1679-step0.md (относительно main)
-TESTS=node --test tests/files-engine-isolation.test.mjs (6/6); node --test test/files-*.test.mjs (21/21)
+FILES_CHANGED=src/providers/base.mjs, tests/files-engine-isolation.test.mjs, reports/task1679-live.md
+TESTS=целевые 51/51; соседние 35/35; npm test 323/323; investments exit 0 (fallback по проверенным ссылкам)
 FAILED_TESTS=0
 FAILS_ON_OLD=true
-OPEN_QUESTIONS=Причина отказа живого Arcodex? По умолчанию оставить штатное переключение на Claude.
+OPEN_QUESTIONS=Отвязать фикстуру 1307 от размера base.mjs отдельной задачей? По умолчанию оставить исходный тест без изменений.
