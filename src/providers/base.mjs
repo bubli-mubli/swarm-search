@@ -1,22 +1,28 @@
 // Общие утилиты для провайдеров: запуск CLI-процессов и HTTP-запросы к API.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
-import { access, constants } from 'node:fs/promises';
-import { delimiter } from 'node:path';
+import { access, constants, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { delimiter, join, resolve } from 'node:path';
 
 // Проверяет, есть ли исполняемый файл в PATH.
-export async function hasBinary(name) {
+async function findBinary(name) {
   const dirs = (process.env.PATH || '').split(delimiter).filter(Boolean);
   for (const dir of dirs) {
     try {
-      await access(`${dir}/${name}`, constants.X_OK);
-      return true;
+      const path = resolve(dir, name);
+      await access(path, constants.X_OK);
+      return path;
     } catch {
       // ищем дальше
     }
   }
-  return false;
+}
+
+export async function hasBinary(name) {
+  return Boolean(await findBinary(name));
 }
 
 export class ProviderError extends Error {
@@ -33,14 +39,71 @@ export class ProviderError extends Error {
   }
 }
 
+const filesSandbox = new AsyncLocalStorage();
+const bubblewrap = '/usr/bin/bwrap';
+const cliPackages = {
+  gemini: ['/node_modules/@google/gemini-cli', '/bundle/gemini.js'],
+  codex: ['/node_modules/@openai/codex', '/bin/codex.js'],
+};
+
+export function withFilesSandbox(shard, run) {
+  return filesSandbox.run({ shard }, run);
+}
+
+async function runIsolatedProcess(cmd, args, options, shard) {
+  if (process.platform !== 'linux') throw new ProviderError('files CLI sandbox requires Linux with bubblewrap');
+  const binary = await findBinary(cmd);
+  if (!binary) throw new ProviderError(`failed to start ${cmd}: ENOENT (not found in PATH)`);
+  const executable = await realpath(binary);
+  const workspace = await mkdtemp(join(tmpdir(), 'swarm-files-'));
+  try {
+    if (shard !== undefined) await writeFile(join(workspace, 'shard.txt'), shard, { mode: 0o600 });
+    const sandboxArgs = [
+      '--unshare-user', '--unshare-net', '--unshare-pid', '--unshare-ipc', '--unshare-uts',
+      '--disable-userns', '--die-with-parent', '--new-session',
+      '--clearenv', '--setenv', 'PATH', '/usr/bin:/bin', '--setenv', 'HOME', '/tmp/home', '--setenv', 'TMPDIR', '/tmp',
+      '--dev', '/dev', '--tmpfs', '/tmp', '--dir', '/tmp/home',
+      '--ro-bind', '/lib', '/lib', '--ro-bind-try', '/lib64', '/lib64',
+      '--ro-bind', '/usr/bin/env', '/usr/bin/env', '--ro-bind', '/bin/sh', '/bin/sh',
+      '--ro-bind', process.execPath, '/usr/bin/node',
+      '--ro-bind', process.execPath, process.execPath,
+      '--ro-bind', resolve(workspace), '/work', '--chdir', '/work',
+    ];
+    const [packagePath, entry] = cliPackages[cmd] ?? [];
+    const runtime = entry && executable.endsWith(packagePath + entry) ? executable.slice(0, -entry.length) : executable;
+    sandboxArgs.push('--ro-bind', runtime, runtime);
+
+    if (cmd === 'gemini' && args.at(-2) === '--policy') {
+      const policy = resolve(args.at(-1));
+      sandboxArgs.push('--ro-bind', policy, policy);
+    }
+    if (cmd === 'codex' || cmd === 'arcodex') {
+      const outputIndex = args.lastIndexOf('-o') + 1;
+      if (!outputIndex) throw new ProviderError(`files sandbox for ${cmd}: missing output path`);
+      const output = resolve(args[outputIndex]);
+      await writeFile(output, '', { flag: 'wx', mode: 0o600 });
+      sandboxArgs.push('--bind', output, output);
+    }
+    return await spawnProcess(cmd, [...sandboxArgs, '--', executable, ...args], options, true);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+}
+
 // Запускает процесс, собирает stdout/stderr, завершает дерево при остановке.
-export function runProcess(cmd, args, { input, timeoutMs = 180_000, env, signal } = {}) {
+export function runProcess(cmd, args, options) {
+  const isolation = filesSandbox.getStore();
+  return isolation ? runIsolatedProcess(cmd, args, options, isolation.shard) : spawnProcess(cmd, args, options);
+}
+
+function spawnProcess(cmd, args, { input, timeoutMs = 180_000, env, signal } = {}, isolated = false) {
   return new Promise((resolve, reject) => {
-    if (signal?.aborted) return reject(new ProviderError(`${cmd} aborted`, { stderr: '' }));
+    const label = isolated ? `files sandbox for ${cmd}` : cmd;
+    if (signal?.aborted) return reject(new ProviderError(`${label} aborted`, { stderr: '' }));
     const processTag = `SWARM_PROCESS_${randomUUID().replaceAll('-', '')}`;
-    const child = spawn(cmd, args, {
+    const child = spawn(isolated ? bubblewrap : cmd, args, {
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env, ...env, [processTag]: '1' },
+      env: isolated ? {} : { ...process.env, ...env, [processTag]: '1' },
       detached: process.platform !== 'win32',
     });
     let stdout = '';
@@ -66,6 +129,7 @@ export function runProcess(cmd, args, { input, timeoutMs = 180_000, env, signal 
           catch { child.kill('SIGKILL'); }
         }
       }
+      if (isolated) return;
       if (process.platform === 'linux') {
         // Метка переживает setsid.
         const tag = `${processTag}=1`;
@@ -113,10 +177,10 @@ export function runProcess(cmd, args, { input, timeoutMs = 180_000, env, signal 
       finish(reject, error);
     };
 
-    const timer = setTimeout(() => stop(new ProviderError(`${cmd} timed out after ${Math.round(timeoutMs / 1000)}s`, { stderr })), timeoutMs);
+    const timer = setTimeout(() => stop(new ProviderError(`${label} timed out after ${Math.round(timeoutMs / 1000)}s`, { stderr })), timeoutMs);
 
     const onAbort = () => {
-      stop(new ProviderError(`${cmd} aborted`, { stderr }));
+      stop(new ProviderError(`${label} aborted`, { stderr }));
     };
     signal?.addEventListener('abort', onAbort, { once: true });
 
@@ -125,7 +189,7 @@ export function runProcess(cmd, args, { input, timeoutMs = 180_000, env, signal 
     child.stdin.on('error', (err) => {
       if (err.code !== 'EPIPE') inputError = err;
     });
-    child.on('error', (err) => finish(reject, new ProviderError(`failed to start ${cmd}: ${err.message}`, { cause: err })));
+    child.on('error', (err) => finish(reject, new ProviderError(`failed to start ${label}: ${err.message}`, { cause: err })));
     child.on('exit', () => {
       if (settled) return;
       clearTimeout(timer);
@@ -133,9 +197,9 @@ export function runProcess(cmd, args, { input, timeoutMs = 180_000, env, signal 
       terminateOwnedProcesses();
     });
     child.on('close', (code) => {
-      if (inputError) finish(reject, new ProviderError(`${cmd} stdin: ${inputError.message}`, { cause: inputError, stderr }));
+      if (inputError) finish(reject, new ProviderError(`${label} stdin: ${inputError.message}`, { cause: inputError, stderr }));
       else if (code === 0) finish(resolve, { stdout, stderr });
-      else finish(reject, new ProviderError(`${cmd} exited with code ${code}`, { stderr: stderr || stdout, stdout: stderr && stdout }));
+      else finish(reject, new ProviderError(`${label} exited with code ${code}`, { stderr: stderr || stdout, stdout: stderr && stdout }));
     });
 
     if (input != null) child.stdin.end(input);
