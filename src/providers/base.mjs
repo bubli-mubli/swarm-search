@@ -3,18 +3,18 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
-import { access, constants, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { delimiter, join, resolve } from 'node:path';
+import { access, constants, lstat, mkdtemp, open, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
+import { delimiter, dirname, join, resolve } from 'node:path';
 
 // Проверяет, есть ли исполняемый файл в PATH.
-async function findBinary(name) {
-  const dirs = (process.env.PATH || '').split(delimiter).filter(Boolean);
+async function findBinary(name, searchPath = process.env.PATH || '') {
+  const dirs = searchPath.split(delimiter).filter(Boolean);
   for (const dir of dirs) {
     try {
       const path = resolve(dir, name);
       await access(path, constants.X_OK);
-      return path;
+      if ((await stat(path)).isFile()) return path;
     } catch {
       // ищем дальше
     }
@@ -41,10 +41,66 @@ export class ProviderError extends Error {
 
 const filesSandbox = new AsyncLocalStorage();
 const bubblewrap = '/usr/bin/bwrap';
+const sandboxPath = '/usr/bin:/bin';
+const sandboxHome = '/tmp/home';
 const cliPackages = {
   gemini: ['/node_modules/@google/gemini-cli', '/bundle/gemini.js'],
   codex: ['/node_modules/@openai/codex', '/bin/codex.js'],
 };
+const samePathBinds = (flag, ...paths) => paths.flatMap(path => [flag, path, path]);
+
+async function bindCliRuntime(args, cmd, binary) {
+  const executable = await realpath(binary);
+  const [packagePath, entry] = cliPackages[cmd] ?? [];
+  const runtime = entry && executable.endsWith(packagePath + entry) ? executable.slice(0, -entry.length) : executable;
+  args.push('--ro-bind', runtime, runtime);
+
+  const launcher = await open(executable, constants.O_RDONLY | constants.O_NONBLOCK).catch(error => {
+    if (error.code !== 'EACCES') throw error;
+  });
+  if (!launcher) return executable;
+  try {
+    const { buffer: header, bytesRead } = await launcher.read(Buffer.alloc(256));
+    const shebang = /^#![ \t]*(?:(\/(?:usr\/)?bin\/(?:sh|bash|zsh))|\/usr\/bin\/env[ \t]+(?:-S[ \t]+)?(sh|bash|zsh))(?=\s|$)/;
+    const [, path, shell] = shebang.exec(header.toString('utf8', 0, bytesRead)) ?? [];
+    const interpreter = path ?? (shell && await findBinary(shell, sandboxPath));
+    if (interpreter && interpreter !== '/bin/sh') args.push('--ro-bind-try', interpreter, interpreter);
+  } finally {
+    await launcher.close();
+  }
+  return executable;
+}
+
+async function bindCliFiles(args, names, root, { target = root, requireAll } = {}) {
+  const mounts = [];
+  for (const name of names) {
+    const source = join(root, name);
+    const file = await lstat(source).catch(error => {
+      if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
+    });
+    if (file?.isFile()) mounts.push('--ro-bind', source, join(target, name));
+    else if (requireAll) return false;
+  }
+  args.push(...mounts);
+  return mounts.length > 0;
+}
+
+async function bindCliSettings(args, cmd, executable) {
+  if (cmd === 'arcodex') {
+    const pool = dirname(dirname(executable));
+    if (!await bindCliFiles(args, ['config.json', 'proxy.mjs'], pool, { requireAll: true })) return false;
+    args.push('--tmpfs', join(pool, 'logs'));
+    const connect = process.env.AGENTROUTER_CONNECT;
+    if (connect !== undefined) args.push('--setenv', 'AGENTROUTER_CONNECT', connect);
+    return true;
+  }
+  const codex = cmd === 'codex';
+  if (!codex && cmd !== 'claude') return false;
+  const folder = `.${cmd}`;
+  const home = resolve(process.env[codex ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR'] || join(homedir(), folder));
+  const files = codex ? ['config.toml', 'auth.json'] : ['.credentials.json'];
+  return bindCliFiles(args, files, home, { target: join(sandboxHome, folder) });
+}
 
 export function withFilesSandbox(shard, run) {
   return filesSandbox.run({ shard }, run);
@@ -54,35 +110,42 @@ async function runIsolatedProcess(cmd, args, options, shard) {
   if (process.platform !== 'linux') throw new ProviderError('files CLI sandbox requires Linux with bubblewrap');
   const binary = await findBinary(cmd);
   if (!binary) throw new ProviderError(`failed to start ${cmd}: ENOENT (not found in PATH)`);
-  const executable = await realpath(binary);
   const workspace = await mkdtemp(join(tmpdir(), 'swarm-files-'));
   try {
     if (shard !== undefined) await writeFile(join(workspace, 'shard.txt'), shard, { mode: 0o600 });
     const sandboxArgs = [
       '--unshare-user', '--unshare-net', '--unshare-pid', '--unshare-ipc', '--unshare-uts',
       '--disable-userns', '--die-with-parent', '--new-session',
-      '--clearenv', '--setenv', 'PATH', '/usr/bin:/bin', '--setenv', 'HOME', '/tmp/home', '--setenv', 'TMPDIR', '/tmp',
-      '--dev', '/dev', '--tmpfs', '/tmp', '--dir', '/tmp/home',
-      '--ro-bind', '/lib', '/lib', '--ro-bind-try', '/lib64', '/lib64',
-      '--ro-bind', '/usr/bin/env', '/usr/bin/env', '--ro-bind', '/bin/sh', '/bin/sh',
-      '--ro-bind', process.execPath, '/usr/bin/node',
-      '--ro-bind', process.execPath, process.execPath,
+      '--clearenv', '--setenv', 'PATH', sandboxPath, '--setenv', 'HOME', sandboxHome, '--setenv', 'TMPDIR', '/tmp',
+      '--dev', '/dev', '--tmpfs', '/tmp', '--dir', sandboxHome,
+      ...samePathBinds('--ro-bind', '/lib', '/usr/bin/env', '/bin/sh', process.execPath),
+      '--ro-bind-try', '/lib64', '/lib64', '--ro-bind', process.execPath, '/usr/bin/node',
       '--ro-bind', resolve(workspace), '/work', '--chdir', '/work',
     ];
-    const [packagePath, entry] = cliPackages[cmd] ?? [];
-    const runtime = entry && executable.endsWith(packagePath + entry) ? executable.slice(0, -entry.length) : executable;
-    sandboxArgs.push('--ro-bind', runtime, runtime);
+    const executable = await bindCliRuntime(sandboxArgs, cmd, binary);
+
+    const codex = cmd === 'arcodex' && await findBinary('codex');
+    if (codex) {
+      const helper = await bindCliRuntime(sandboxArgs, 'codex', codex);
+      if (helper !== '/usr/bin/codex') sandboxArgs.push('--symlink', helper, '/usr/bin/codex');
+    }
+    const usesCodex = cmd === 'arcodex' || cmd === 'codex';
+    if (usesCodex || cmd === 'claude') sandboxArgs.push('--proc', '/proc', '--remount-ro', '/proc');
+
+    if (await bindCliSettings(sandboxArgs, cmd, executable)) {
+      sandboxArgs.push('--share-net', ...samePathBinds('--ro-bind-try', '/etc/resolv.conf', '/etc/ssl/certs/ca-certificates.crt'));
+      if (usesCodex) args = ['-c', 'features.shell_tool=false', '-c', 'features.unified_exec=false', ...args];
+    }
 
     if (cmd === 'gemini' && args.at(-2) === '--policy') {
-      const policy = resolve(args.at(-1));
-      sandboxArgs.push('--ro-bind', policy, policy);
+      sandboxArgs.push(...samePathBinds('--ro-bind', resolve(args.at(-1))));
     }
-    if (cmd === 'codex' || cmd === 'arcodex') {
+    if (usesCodex) {
       const outputIndex = args.lastIndexOf('-o') + 1;
       if (!outputIndex) throw new ProviderError(`files sandbox for ${cmd}: missing output path`);
       const output = resolve(args[outputIndex]);
       await writeFile(output, '', { flag: 'wx', mode: 0o600 });
-      sandboxArgs.push('--bind', output, output);
+      sandboxArgs.push(...samePathBinds('--bind', output));
     }
     return await spawnProcess(cmd, [...sandboxArgs, '--', executable, ...args], options, true);
   } finally {
