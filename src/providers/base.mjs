@@ -3,9 +3,9 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
-import { access, constants, mkdtemp, open, realpath, rm, stat, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { delimiter, join, resolve } from 'node:path';
+import { access, constants, lstat, mkdtemp, open, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
+import { delimiter, dirname, join, resolve } from 'node:path';
 
 // Проверяет, есть ли исполняемый файл в PATH.
 async function findBinary(name, searchPath = process.env.PATH || '') {
@@ -42,6 +42,7 @@ export class ProviderError extends Error {
 const filesSandbox = new AsyncLocalStorage();
 const bubblewrap = '/usr/bin/bwrap';
 const sandboxPath = '/usr/bin:/bin';
+const sandboxHome = '/tmp/home';
 const cliPackages = {
   gemini: ['/node_modules/@google/gemini-cli', '/bundle/gemini.js'],
   codex: ['/node_modules/@openai/codex', '/bin/codex.js'],
@@ -68,6 +69,39 @@ async function bindCliRuntime(sandboxArgs, cmd, executable) {
   }
 }
 
+async function bindCliFile(sandboxArgs, source, target = source) {
+  const file = await lstat(source).catch(error => {
+    if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
+  });
+  if (!file?.isFile()) return false;
+  sandboxArgs.push('--ro-bind', source, target);
+  return true;
+}
+
+async function bindCliSettings(sandboxArgs, cmd, executable) {
+  if (cmd === 'arcodex') {
+    const pool = dirname(dirname(executable));
+    const mounts = [];
+    if (!await bindCliFile(mounts, join(pool, 'config.json')) || !await bindCliFile(mounts, join(pool, 'proxy.mjs'))) return false;
+    sandboxArgs.push(...mounts, '--tmpfs', join(pool, 'logs'));
+    const connect = process.env.AGENTROUTER_CONNECT;
+    if (connect !== undefined) sandboxArgs.push('--setenv', 'AGENTROUTER_CONNECT', connect);
+    return true;
+  }
+  if (cmd === 'codex') {
+    const home = resolve(process.env.CODEX_HOME || join(homedir(), '.codex'));
+    const target = join(sandboxHome, '.codex');
+    const settings = await bindCliFile(sandboxArgs, join(home, 'config.toml'), join(target, 'config.toml'));
+    const login = await bindCliFile(sandboxArgs, join(home, 'auth.json'), join(target, 'auth.json'));
+    return settings || login;
+  }
+  if (cmd === 'claude') {
+    const home = resolve(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'));
+    return bindCliFile(sandboxArgs, join(home, '.credentials.json'), join(sandboxHome, '.claude', '.credentials.json'));
+  }
+  return false;
+}
+
 export function withFilesSandbox(shard, run) {
   return filesSandbox.run({ shard }, run);
 }
@@ -81,10 +115,10 @@ async function runIsolatedProcess(cmd, args, options, shard) {
   try {
     if (shard !== undefined) await writeFile(join(workspace, 'shard.txt'), shard, { mode: 0o600 });
     const sandboxArgs = [
-      '--unshare-user', '--unshare-net', '--unshare-pid', '--unshare-ipc', '--unshare-uts',
+      '--unshare-user', '--unshare-pid', '--unshare-ipc', '--unshare-uts',
       '--disable-userns', '--die-with-parent', '--new-session',
-      '--clearenv', '--setenv', 'PATH', sandboxPath, '--setenv', 'HOME', '/tmp/home', '--setenv', 'TMPDIR', '/tmp',
-      '--dev', '/dev', '--tmpfs', '/tmp', '--dir', '/tmp/home',
+      '--clearenv', '--setenv', 'PATH', sandboxPath, '--setenv', 'HOME', sandboxHome, '--setenv', 'TMPDIR', '/tmp',
+      '--dev', '/dev', '--tmpfs', '/tmp', '--dir', sandboxHome,
       '--ro-bind', '/lib', '/lib', '--ro-bind-try', '/lib64', '/lib64',
       '--ro-bind', '/usr/bin/env', '/usr/bin/env', '--ro-bind', '/bin/sh', '/bin/sh',
       '--ro-bind', process.execPath, '/usr/bin/node',
@@ -103,6 +137,18 @@ async function runIsolatedProcess(cmd, args, options, shard) {
     }
     if (cmd === 'arcodex' || cmd === 'codex' || cmd === 'claude') {
       sandboxArgs.push('--proc', '/proc', '--remount-ro', '/proc');
+    }
+
+    if (await bindCliSettings(sandboxArgs, cmd, executable)) {
+      sandboxArgs.push('--share-net');
+      for (const file of ['/etc/resolv.conf', '/etc/ssl/certs/ca-certificates.crt']) {
+        sandboxArgs.push('--ro-bind-try', file, file);
+      }
+      if (cmd === 'arcodex' || cmd === 'codex') {
+        args = ['-c', 'features.shell_tool=false', '-c', 'features.unified_exec=false', ...args];
+      }
+    } else {
+      sandboxArgs.push('--unshare-net');
     }
 
     if (cmd === 'gemini' && args.at(-2) === '--policy') {
