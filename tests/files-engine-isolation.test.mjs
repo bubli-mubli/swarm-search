@@ -13,6 +13,15 @@ import { promisify } from 'node:util';
 const cli = fileURLToPath(new URL('../bin/swarm-search.mjs', import.meta.url));
 const exec = promisify(execFile);
 
+test('files engine changes preserve the #1307 synthesis format correction', async () => {
+  const synthesisSpec = fileURLToPath(new URL('../test/synthesis-url-parens.test.mjs', import.meta.url));
+  const { stdout } = await exec(process.execPath, [
+    '--test', '--test-reporter=tap', '--test-name-pattern=^1307: files format failure', synthesisSpec,
+  ], { cwd: fileURLToPath(new URL('..', import.meta.url)), env: { PATH: process.env.PATH }, timeout: 10_000 })
+    .catch(error => assert.fail(error.stdout || error.message));
+  assert.match(stdout, /^ok \d+ - 1307: files format failure checks references against each worker’s displayed slice$/m);
+});
+
 const cases = ['arcodex', 'claude', 'codex'].flatMap(engine => [false, true].map(online => ({ engine, online })));
 for (const { engine, online } of cases) {
   const title = online ? `FAILS_ON_OLD: files ${engine} reaches inference with only its read-only config` :

@@ -47,59 +47,59 @@ const cliPackages = {
   gemini: ['/node_modules/@google/gemini-cli', '/bundle/gemini.js'],
   codex: ['/node_modules/@openai/codex', '/bin/codex.js'],
 };
+const samePathBinds = (flag, ...paths) => paths.flatMap(path => [flag, path, path]);
 
-async function bindCliRuntime(sandboxArgs, cmd, executable) {
+async function bindCliRuntime(args, cmd, binary) {
+  const executable = await realpath(binary);
   const [packagePath, entry] = cliPackages[cmd] ?? [];
   const runtime = entry && executable.endsWith(packagePath + entry) ? executable.slice(0, -entry.length) : executable;
-  sandboxArgs.push('--ro-bind', runtime, runtime);
+  args.push('--ro-bind', runtime, runtime);
 
   const launcher = await open(executable, constants.O_RDONLY | constants.O_NONBLOCK).catch(error => {
     if (error.code !== 'EACCES') throw error;
   });
-  if (!launcher) return;
+  if (!launcher) return executable;
   try {
-    const header = Buffer.alloc(256);
-    const { bytesRead } = await launcher.read(header);
+    const { buffer: header, bytesRead } = await launcher.read(Buffer.alloc(256));
     const shebang = /^#![ \t]*(?:(\/(?:usr\/)?bin\/(?:sh|bash|zsh))|\/usr\/bin\/env[ \t]+(?:-S[ \t]+)?(sh|bash|zsh))(?=\s|$)/;
     const [, path, shell] = shebang.exec(header.toString('utf8', 0, bytesRead)) ?? [];
     const interpreter = path ?? (shell && await findBinary(shell, sandboxPath));
-    if (interpreter && interpreter !== '/bin/sh') sandboxArgs.push('--ro-bind-try', interpreter, interpreter);
+    if (interpreter && interpreter !== '/bin/sh') args.push('--ro-bind-try', interpreter, interpreter);
   } finally {
     await launcher.close();
   }
+  return executable;
 }
 
-async function bindCliFile(sandboxArgs, source, target = source) {
-  const file = await lstat(source).catch(error => {
-    if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
-  });
-  if (!file?.isFile()) return false;
-  sandboxArgs.push('--ro-bind', source, target);
-  return true;
+async function bindCliFiles(args, names, root, { target = root, requireAll } = {}) {
+  const mounts = [];
+  for (const name of names) {
+    const source = join(root, name);
+    const file = await lstat(source).catch(error => {
+      if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
+    });
+    if (file?.isFile()) mounts.push('--ro-bind', source, join(target, name));
+    else if (requireAll) return false;
+  }
+  args.push(...mounts);
+  return mounts.length > 0;
 }
 
-async function bindCliSettings(sandboxArgs, cmd, executable) {
+async function bindCliSettings(args, cmd, executable) {
   if (cmd === 'arcodex') {
     const pool = dirname(dirname(executable));
-    const mounts = [];
-    if (!await bindCliFile(mounts, join(pool, 'config.json')) || !await bindCliFile(mounts, join(pool, 'proxy.mjs'))) return false;
-    sandboxArgs.push(...mounts, '--tmpfs', join(pool, 'logs'));
+    if (!await bindCliFiles(args, ['config.json', 'proxy.mjs'], pool, { requireAll: true })) return false;
+    args.push('--tmpfs', join(pool, 'logs'));
     const connect = process.env.AGENTROUTER_CONNECT;
-    if (connect !== undefined) sandboxArgs.push('--setenv', 'AGENTROUTER_CONNECT', connect);
+    if (connect !== undefined) args.push('--setenv', 'AGENTROUTER_CONNECT', connect);
     return true;
   }
-  if (cmd === 'codex') {
-    const home = resolve(process.env.CODEX_HOME || join(homedir(), '.codex'));
-    const target = join(sandboxHome, '.codex');
-    const settings = await bindCliFile(sandboxArgs, join(home, 'config.toml'), join(target, 'config.toml'));
-    const login = await bindCliFile(sandboxArgs, join(home, 'auth.json'), join(target, 'auth.json'));
-    return settings || login;
-  }
-  if (cmd === 'claude') {
-    const home = resolve(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'));
-    return bindCliFile(sandboxArgs, join(home, '.credentials.json'), join(sandboxHome, '.claude', '.credentials.json'));
-  }
-  return false;
+  const codex = cmd === 'codex';
+  if (!codex && cmd !== 'claude') return false;
+  const folder = `.${cmd}`;
+  const home = resolve(process.env[codex ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR'] || join(homedir(), folder));
+  const files = codex ? ['config.toml', 'auth.json'] : ['.credentials.json'];
+  return bindCliFiles(args, files, home, { target: join(sandboxHome, folder) });
 }
 
 export function withFilesSandbox(shard, run) {
@@ -110,57 +110,42 @@ async function runIsolatedProcess(cmd, args, options, shard) {
   if (process.platform !== 'linux') throw new ProviderError('files CLI sandbox requires Linux with bubblewrap');
   const binary = await findBinary(cmd);
   if (!binary) throw new ProviderError(`failed to start ${cmd}: ENOENT (not found in PATH)`);
-  const executable = await realpath(binary);
   const workspace = await mkdtemp(join(tmpdir(), 'swarm-files-'));
   try {
     if (shard !== undefined) await writeFile(join(workspace, 'shard.txt'), shard, { mode: 0o600 });
     const sandboxArgs = [
-      '--unshare-user', '--unshare-pid', '--unshare-ipc', '--unshare-uts',
+      '--unshare-user', '--unshare-net', '--unshare-pid', '--unshare-ipc', '--unshare-uts',
       '--disable-userns', '--die-with-parent', '--new-session',
       '--clearenv', '--setenv', 'PATH', sandboxPath, '--setenv', 'HOME', sandboxHome, '--setenv', 'TMPDIR', '/tmp',
       '--dev', '/dev', '--tmpfs', '/tmp', '--dir', sandboxHome,
-      '--ro-bind', '/lib', '/lib', '--ro-bind-try', '/lib64', '/lib64',
-      '--ro-bind', '/usr/bin/env', '/usr/bin/env', '--ro-bind', '/bin/sh', '/bin/sh',
-      '--ro-bind', process.execPath, '/usr/bin/node',
-      '--ro-bind', process.execPath, process.execPath,
+      ...samePathBinds('--ro-bind', '/lib', '/usr/bin/env', '/bin/sh', process.execPath),
+      '--ro-bind-try', '/lib64', '/lib64', '--ro-bind', process.execPath, '/usr/bin/node',
       '--ro-bind', resolve(workspace), '/work', '--chdir', '/work',
     ];
-    await bindCliRuntime(sandboxArgs, cmd, executable);
+    const executable = await bindCliRuntime(sandboxArgs, cmd, binary);
 
-    if (cmd === 'arcodex') {
-      const codex = await findBinary('codex');
-      if (codex) {
-        const helper = await realpath(codex);
-        await bindCliRuntime(sandboxArgs, 'codex', helper);
-        if (helper !== '/usr/bin/codex') sandboxArgs.push('--symlink', helper, '/usr/bin/codex');
-      }
+    const codex = cmd === 'arcodex' && await findBinary('codex');
+    if (codex) {
+      const helper = await bindCliRuntime(sandboxArgs, 'codex', codex);
+      if (helper !== '/usr/bin/codex') sandboxArgs.push('--symlink', helper, '/usr/bin/codex');
     }
-    if (cmd === 'arcodex' || cmd === 'codex' || cmd === 'claude') {
-      sandboxArgs.push('--proc', '/proc', '--remount-ro', '/proc');
-    }
+    const usesCodex = cmd === 'arcodex' || cmd === 'codex';
+    if (usesCodex || cmd === 'claude') sandboxArgs.push('--proc', '/proc', '--remount-ro', '/proc');
 
     if (await bindCliSettings(sandboxArgs, cmd, executable)) {
-      sandboxArgs.push('--share-net');
-      for (const file of ['/etc/resolv.conf', '/etc/ssl/certs/ca-certificates.crt']) {
-        sandboxArgs.push('--ro-bind-try', file, file);
-      }
-      if (cmd === 'arcodex' || cmd === 'codex') {
-        args = ['-c', 'features.shell_tool=false', '-c', 'features.unified_exec=false', ...args];
-      }
-    } else {
-      sandboxArgs.push('--unshare-net');
+      sandboxArgs.push('--share-net', ...samePathBinds('--ro-bind-try', '/etc/resolv.conf', '/etc/ssl/certs/ca-certificates.crt'));
+      if (usesCodex) args = ['-c', 'features.shell_tool=false', '-c', 'features.unified_exec=false', ...args];
     }
 
     if (cmd === 'gemini' && args.at(-2) === '--policy') {
-      const policy = resolve(args.at(-1));
-      sandboxArgs.push('--ro-bind', policy, policy);
+      sandboxArgs.push(...samePathBinds('--ro-bind', resolve(args.at(-1))));
     }
-    if (cmd === 'codex' || cmd === 'arcodex') {
+    if (usesCodex) {
       const outputIndex = args.lastIndexOf('-o') + 1;
       if (!outputIndex) throw new ProviderError(`files sandbox for ${cmd}: missing output path`);
       const output = resolve(args[outputIndex]);
       await writeFile(output, '', { flag: 'wx', mode: 0o600 });
-      sandboxArgs.push('--bind', output, output);
+      sandboxArgs.push(...samePathBinds('--bind', output));
     }
     return await spawnProcess(cmd, [...sandboxArgs, '--', executable, ...args], options, true);
   } finally {
