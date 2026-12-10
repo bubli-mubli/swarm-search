@@ -3,18 +3,18 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
-import { access, constants, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { access, constants, mkdtemp, open, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 
 // Проверяет, есть ли исполняемый файл в PATH.
-async function findBinary(name) {
-  const dirs = (process.env.PATH || '').split(delimiter).filter(Boolean);
+async function findBinary(name, searchPath = process.env.PATH || '') {
+  const dirs = searchPath.split(delimiter).filter(Boolean);
   for (const dir of dirs) {
     try {
       const path = resolve(dir, name);
       await access(path, constants.X_OK);
-      return path;
+      if ((await stat(path)).isFile()) return path;
     } catch {
       // ищем дальше
     }
@@ -41,10 +41,32 @@ export class ProviderError extends Error {
 
 const filesSandbox = new AsyncLocalStorage();
 const bubblewrap = '/usr/bin/bwrap';
+const sandboxPath = '/usr/bin:/bin';
 const cliPackages = {
   gemini: ['/node_modules/@google/gemini-cli', '/bundle/gemini.js'],
   codex: ['/node_modules/@openai/codex', '/bin/codex.js'],
 };
+
+async function bindCliRuntime(sandboxArgs, cmd, executable) {
+  const [packagePath, entry] = cliPackages[cmd] ?? [];
+  const runtime = entry && executable.endsWith(packagePath + entry) ? executable.slice(0, -entry.length) : executable;
+  sandboxArgs.push('--ro-bind', runtime, runtime);
+
+  const launcher = await open(executable, constants.O_RDONLY | constants.O_NONBLOCK).catch(error => {
+    if (error.code !== 'EACCES') throw error;
+  });
+  if (!launcher) return;
+  try {
+    const header = Buffer.alloc(256);
+    const { bytesRead } = await launcher.read(header);
+    const shebang = /^#![ \t]*(?:(\/(?:usr\/)?bin\/(?:sh|bash|zsh))|\/usr\/bin\/env[ \t]+(?:-S[ \t]+)?(sh|bash|zsh))(?=\s|$)/;
+    const [, path, shell] = shebang.exec(header.toString('utf8', 0, bytesRead)) ?? [];
+    const interpreter = path ?? (shell && await findBinary(shell, sandboxPath));
+    if (interpreter && interpreter !== '/bin/sh') sandboxArgs.push('--ro-bind-try', interpreter, interpreter);
+  } finally {
+    await launcher.close();
+  }
+}
 
 export function withFilesSandbox(shard, run) {
   return filesSandbox.run({ shard }, run);
@@ -61,7 +83,7 @@ async function runIsolatedProcess(cmd, args, options, shard) {
     const sandboxArgs = [
       '--unshare-user', '--unshare-net', '--unshare-pid', '--unshare-ipc', '--unshare-uts',
       '--disable-userns', '--die-with-parent', '--new-session',
-      '--clearenv', '--setenv', 'PATH', '/usr/bin:/bin', '--setenv', 'HOME', '/tmp/home', '--setenv', 'TMPDIR', '/tmp',
+      '--clearenv', '--setenv', 'PATH', sandboxPath, '--setenv', 'HOME', '/tmp/home', '--setenv', 'TMPDIR', '/tmp',
       '--dev', '/dev', '--tmpfs', '/tmp', '--dir', '/tmp/home',
       '--ro-bind', '/lib', '/lib', '--ro-bind-try', '/lib64', '/lib64',
       '--ro-bind', '/usr/bin/env', '/usr/bin/env', '--ro-bind', '/bin/sh', '/bin/sh',
@@ -69,9 +91,19 @@ async function runIsolatedProcess(cmd, args, options, shard) {
       '--ro-bind', process.execPath, process.execPath,
       '--ro-bind', resolve(workspace), '/work', '--chdir', '/work',
     ];
-    const [packagePath, entry] = cliPackages[cmd] ?? [];
-    const runtime = entry && executable.endsWith(packagePath + entry) ? executable.slice(0, -entry.length) : executable;
-    sandboxArgs.push('--ro-bind', runtime, runtime);
+    await bindCliRuntime(sandboxArgs, cmd, executable);
+
+    if (cmd === 'arcodex') {
+      const codex = await findBinary('codex');
+      if (codex) {
+        const helper = await realpath(codex);
+        await bindCliRuntime(sandboxArgs, 'codex', helper);
+        if (helper !== '/usr/bin/codex') sandboxArgs.push('--symlink', helper, '/usr/bin/codex');
+      }
+    }
+    if (cmd === 'arcodex' || cmd === 'codex' || cmd === 'claude') {
+      sandboxArgs.push('--proc', '/proc', '--remount-ro', '/proc');
+    }
 
     if (cmd === 'gemini' && args.at(-2) === '--policy') {
       const policy = resolve(args.at(-1));

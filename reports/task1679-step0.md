@@ -31,3 +31,10 @@ found=0, empty=0, failed=2 (unknown_error=2)
 - Офлайн-контроль `arcodex`: минимальный launcher с тем же `#!/bin/zsh` и локальным `print` получил тот же `bwrap: execvp ...: No such file or directory` на main. Тот же launcher без bubblewrap вернул `0` и `offline-launcher-ok`. Вне песочницы установленный AgentRouter не запускался: его прокси требует сети и конфигурации пула с учётными данными; конфигурация не читалась.
 
 Целевые проверки: новый сценарий в `tests/` на main и ветке, смежные тесты `files` и провайдеров, CLI на исходнике `investments`. Порог из поручения: ответ без `unknown_error` и полностью зелёный `npm test`; полный набор прогоняет система ревью.
+
+## Подтверждение на ветке
+
+- `node --test tests/files-engine-isolation.test.mjs`: на main 0/3 (нет `/bin/zsh` и `/proc/self/exe`), на ветке 3/3. Проверены read-only монтирования, отдельные PID/user/network namespaces, недоступность host loopback и файлов за пределами шарда.
+- Та же команда `swarm-search` по `investments/pipeline_lock.py` с `--provider arcodex-cli` и локальным детерминированным launcher → Codex: main `exit 1` (`ENOENT`), ветка `exit 0` с ответом и ссылкой `pipeline_lock.py:49`, без `unknown_error`.
+- Установленный Claude в песочнице теперь печатает версию, но `files` без учётных данных возвращает `Not logged in · Please run /login`. Установленный AgentRouter запускает shell, но не видит `config.json` и `proxy.mjs` (`Cannot find module`); конфигурация пула и сеть намеренно не пробрасываются. Установленный Codex больше не сообщает `no /proc/self/exe available`, но его отдельный прогон заканчивается `timed out after 5000ms`. Ответ реальной онлайн-модели не подтверждён.
+- `npm test -- tests/files-engine-isolation.test.mjs` в копии с выбранными тестами `files`, провайдеров, очистки процессов и совместимости плагина: 56/56. Ещё 6/6 по `--test-name-pattern='providers:|files mode|failover:'` в `test/swarm.test.mjs`. Штатный `npm test` ищет только `test/*.test.mjs`; новый тест из разрешённого `tests/` нужно указать явно.
