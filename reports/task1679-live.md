@@ -87,6 +87,20 @@ run_live
 - В `tests/files-engine-isolation.test.mjs` добавлен точечный запуск неизменённого 1307, чтобы отдельная проверка рантаймов ловила и этот отказ. На старом `base.mjs` новый вход даёт код `1` с теми же actual/expected, на исправлении проходит.
 - `node --test test/synthesis-url-parens.test.mjs tests/files-engine-isolation.test.mjs` → 51/51, включая 1307 и шесть проверок `bwrap`. Файл изоляции находится в `tests/`, а не в `test/`. `node --test test/files-*.test.mjs test/synthesis-timeout-986.test.mjs` → 35/35.
 
+## Повторный живой поиск на исправлении
+
+На `7db605e7cedccff690af613e75c8e67c7e87a8b4` использован CLI ветки. `PATH` содержал только `swarm-search` из рабочей копии, `node` и установленный `claude`; API-ключи из окружения не передавались. Проверен тот же вопрос к реальному `investments/pipeline_lock.py`, напрямую через провайдер, который отработал в предыдущем прогоне:
+
+```bash
+timeout --kill-after=8s 145s env -i HOME="$HOME" PATH="$cli_bin" \
+  SWARM_TIMEOUT_MS=115000 SWARM_RETRY_BACKOFF_MS=5 \
+  swarm-search run 'How does pipeline_lock.py handle a stale lock?' \
+  --mode files --paths "$HOME/agent-hq/repos/investments/pipeline_lock.py" \
+  --workers 1 --rounds 1 --provider claude-cli --rank off --json
+```
+
+Код CLI `0`, 37 с. Воркер `claude-cli` — `ok`; ответ объясняет проверку PID, возраста mtime и перезапись stale lock, в ответе 7 ссылок, сверенных с показанным срезом. Синтезатор дошёл до `synthesis format correction`, но модель снова вернула неверный формат: `SYNTHESIS_FORMAT`, `Invalid citation number or range`. Поэтому ответ выдан через fallback по отчётам воркера. Дополнительная проверка отсутствия `synthesisFailure` не прошла; требование задачи (ответ и код CLI `0`) выполнено. Живой Arcodex в этом повторном прогоне не проверялся.
+
 `COMMIT` — ревизия исходников в живом прогоне.
 
 ENV_PROBLEM=На ветке при `SWARM_TIMEOUT_MS=18000`: `round 1 worker 1: arcodex-cli timed out after 18000ms`, CLI exit 1; причина второго отказа не раскрыта. Установленный прямой `codex login status`: exit 1, `Not logged in`, файла входа нет.
