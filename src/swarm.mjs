@@ -752,6 +752,7 @@ export async function swarmSearch(opts) {
       if (retryFailure && !await takeRetry(retryFailure.error, retryFailure.outcome, callSignal)) break;
       try {
         const res = await withDeadline(boundedSignal => {
+          if (mode === 'files') progress(`files provider attempt: ${stage}: ${provider.id}`);
           const run = () => provider.complete({ ...request, model, timeoutMs: callTimeoutMs, signal: boundedSignal });
           return mode === 'files' ? withFilesSandbox(shard, run) : run();
         }, Math.min(callTimeoutMs, remainingMs()), callSignal, `${stage}: ${provider.id}`);
