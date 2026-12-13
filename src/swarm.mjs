@@ -248,7 +248,7 @@ function ensureDecisionFields(text, { russian, missingSources, sourceCheck }) {
     ...(needChange ? [headings.change, change, ''] : []),
     ...(needCheck ? [headings.check, check] : []),
   ].join('\n');
-  const { lines, head } = SYNTH_FORMAT.parse(stripVerification(text));
+  const { lines, head } = SYNTH_FORMAT.parse(text);
   if (head === -1) return `${text.trimEnd()}\n\n${block}`;
   const before = lines.slice(0, head).join('\n').trimEnd();
   const after = lines.slice(head).join('\n');
