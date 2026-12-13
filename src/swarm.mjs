@@ -216,6 +216,45 @@ const CRITIQUE_SYSTEM =
 
 const SYNTH_NO_ANSWER = 'NO ANSWER';
 const parseSynthesis = (text) => text.trim() === SYNTH_NO_ANSWER ? null : SYNTH_FORMAT.parse(text);
+const DECISION_CHANGE_RE = /^\s*(?:#{1,6}\s*)?\**\s*(?:what\s+would\s+change\s+(?:the\s+)?(?:recommendation|conclusion|answer)|что\s+изменило\s+бы\s+(?:рекомендацию|вывод|ответ))\s*\**\s*:?\s*$/im;
+const DECISION_CHECK_RE = /^\s*(?:#{1,6}\s*)?\**\s*(?:how\s+to\s+verify\s+it\s+cheaply|как\s+дешевле\s+всего\s+это\s+проверить)\s*\**\s*:?\s*$/im;
+
+function ensureDecisionFields(text, { russian, missingSources, sourceCheck }) {
+  const needChange = !DECISION_CHANGE_RE.test(text);
+  const needCheck = !DECISION_CHECK_RE.test(text);
+  if (!needChange && !needCheck) return text;
+
+  const missingUrl = missingSources.find((source) => source.source_url)?.source_url;
+  const weakestRef = sourceCheck.unverified?.[0]?.refs?.[0];
+  const headings = russian
+    ? { change: '## Что изменило бы рекомендацию', check: '## Как дешевле всего это проверить' }
+    : { change: '## What would change the recommendation', check: '## How to verify it cheaply' };
+  const change = russian
+    ? 'В переданных отчётах нет источника, который устанавливает, какое наблюдение изменило бы рекомендацию.'
+    : 'No source in the supplied reports establishes what would change the recommendation.';
+  const check = russian
+    ? missingUrl
+      ? `Нужного источника нет в переданных отчётах: ${missingUrl}. Дешевле всего повторить запрос к нему и сравнить точный ответ с [1].`
+      : weakestRef
+        ? `Нужный источник не подтверждён в переданных отчётах (${weakestRef}). Дешевле всего один раз открыть его и сверить ключевое значение и дату с [1].`
+        : 'Дополнительный источник не потерян, но решающего наблюдения в отчётах нет. Дешевле всего один раз открыть первоисточник [1] и сверить ключевое значение и дату.'
+    : missingUrl
+      ? `The required source is not in the supplied reports: ${missingUrl}. The cheapest next check is to retry it once and compare its exact answer with [1].`
+      : weakestRef
+        ? `The required source is not confirmed in the supplied reports (${weakestRef}). The cheapest next check is to open it once and verify the key value and date against [1].`
+        : 'No additional source is missing from the supplied reports, but the reports do not state the decisive observation. The cheapest next check is to open the primary source behind [1] once and verify the key value and date.';
+
+  const block = [
+    ...(needChange ? [headings.change, change, ''] : []),
+    ...(needCheck ? [headings.check, check] : []),
+  ].join('\n');
+  const { lines, head } = SYNTH_FORMAT.parse(text);
+  if (head === -1) return `${text.trimEnd()}\n\n${block}`;
+  const before = lines.slice(0, head).join('\n').trimEnd();
+  const after = lines.slice(head).join('\n');
+  return `${before}\n\n${block}\n\n${after}`;
+}
+
 const SYNTH_SYSTEM =
   'You are the synthesizer of a research swarm. You receive the original question and reports from several workers. ' +
   `If the reports cannot answer the original question, reply with exactly ${SYNTH_NO_ANSWER} instead of the format below. ` +
@@ -226,6 +265,11 @@ const SYNTH_SYSTEM =
   '(Worker ids with their provider/model), and that side\'s own [n] sources. Do NOT settle a conflict by counting workers: workers on the same model ' +
   'often share the same mistake and the minority is often right. Only weigh source quality (primary/official vs aggregator, date) and name the check that would settle it. ' +
   'If there are no conflicts, write one line saying so. Also list claims backed by a single worker and a single source as unconfirmed. ' +
+  'Before the Sources list, add exactly two sections, with headings in the language of the question: "## What would change the recommendation" and ' +
+  '"## How to verify it cheaply". The first must name one concrete observation (a value, date, version, primary-source statement, or contradiction) that would ' +
+  'reverse or materially narrow the recommendation. The second must name the cheapest specific check and the result to look for. If no supplied report or source ' +
+  'could establish that observation, say explicitly "No source in the supplied reports establishes what would change the recommendation." If the source needed ' +
+  'for the cheapest check is unavailable or absent, say so explicitly and never imply that it was checked. ' +
   'If round-2 reports are present, they were produced after seeing round 1: prefer them where they resolve a conflict and cite evidence. ' +
   'Drop duplicates, do not invent sources, keep the language of the original question. ' + DATA_WRAP_NOTE +
   'Preserve the full page URLs from worker reports exactly, including paths and query strings. ' +
@@ -1284,7 +1328,8 @@ export async function swarmSearch(opts) {
   const synthesisAbstained = parsed === null;
   const fallback = mode === 'files' && synthesisFailure && fileFallback(allReports, shards, useful1, followupCap, russian);
   const { markdown: checkedAnswer, check: sourceCheck } = fallback || verifySources(parsed ? synthesis.text.trim() : '', allReports);
-  let answer = parsed || fallback ? markUntrustedSynthesis(checkedAnswer, mode) + (!parsed || parsed.ok ? '' :
+  const decisionCheckedAnswer = ensureDecisionFields(checkedAnswer, { russian, missingSources, sourceCheck });
+  let answer = parsed || fallback ? markUntrustedSynthesis(decisionCheckedAnswer, mode) + (!parsed || parsed.ok ? '' :
     `\n\n_Format check: ${parsed.violation.id}: ${parsed.violation.text} (${parsed.violation.detail})._`) : '';
   if (synthesisFailure) {
     status = 'partial';
