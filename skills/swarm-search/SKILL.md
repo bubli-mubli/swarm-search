@@ -38,12 +38,14 @@ Minimal: `swarm_search({ query })`. Useful options:
 | `workers` | omit → auto: the planner decides how many independent angles the question has (1–8). Pass a number only when the user asked for one |
 | `rounds` | `1` (default) or `2`. Use 2 when the question is contested, the answer depends on conflicting sources, or `provider` is `mixed` |
 | `round2` | `gaps` (default, cheap: auditor + a few follow-up workers) or `critique` (every worker reviews the others; N extra calls) |
+| `budget` | `fast` = 1 worker × 1 round; `deep` = 4 workers × 2 rounds; `extended` = 8 workers × 2 rounds. Omit for legacy auto sizing; `mode: "fast"` also works as a shortcut when no files/web/serp selector is needed |
 | `provider` | `auto` (first available), `mixed` (one per model family), or an id like `claude-cli`, `codex-cli`, `agy-cli`, `anthropic`, `openai`, `google`, `openrouter`; `id:model` pins a model |
 | `synth_provider` / `synth_model` | stronger model for the final synthesis only |
 | `angles` | your own sub-questions, skips the planner |
 | `language` | force answer language |
 
-Sizing rules: leave `workers` unset so a narrow factual question costs one worker and a broad comparison
+Use `budget: "fast"` for one claim, `"deep"` for contradictions, and `"extended"` to check alternatives.
+Without `budget`, leave `workers` unset so a narrow factual question costs one worker and a broad comparison
 gets one per facet. Add `rounds: 2` for "is X true / which is better / people disagree" questions;
 prefer `round2: "critique"` together with `provider: "mixed"` so different model families check each other.
 

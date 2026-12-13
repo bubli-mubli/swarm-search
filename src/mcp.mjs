@@ -3,7 +3,7 @@
 import { createServer } from 'node:http';
 import { createInterface } from 'node:readline';
 import { createRequire } from 'node:module';
-import { swarmSearch, DEFAULTS } from './swarm.mjs';
+import { swarmSearch, DEFAULTS, isBudgetMode } from './swarm.mjs';
 import { detectAvailable, PROVIDERS } from './providers/index.mjs';
 
 export const SERVER_INFO = { name: 'swarm-search', version: createRequire(import.meta.url)('../package.json').version };
@@ -46,6 +46,11 @@ export const TOOLS = [
           type: 'integer',
           enum: [1, 2],
           description: 'Default 1. Use 2 for contested or uncertain questions: a second round runs after workers see round-1 results (see round2).',
+        },
+        budget: {
+          type: 'string',
+          enum: ['fast', 'deep', 'extended'],
+          description: 'Explicit swarm budget: fast = 1 worker, 1 round; deep = 4 workers, 2 rounds; extended = 8 workers, 2 rounds. Omit to keep legacy auto sizing.',
         },
         round2: {
           type: 'string',
@@ -91,13 +96,15 @@ export async function callTool(name, args = {}, { onProgress, signal, remote = f
   }
   if (name === 'swarm_search') {
     const paths = (args.paths || []).filter(Boolean);
-    const files = args.mode === 'files' || ((!args.mode || args.mode === 'auto') && paths.length > 0);
+    const searchMode = isBudgetMode(args.mode) ? undefined : args.mode;
+    const files = searchMode === 'files' || ((!searchMode || searchMode === 'auto') && paths.length > 0);
     if (remote && files && !filesRoots.length) {
       throw new Error('files mode is disabled for remote (HTTP) clients; the server owner can allow it with SWARM_FILES_ROOTS');
     }
     const { markdown, report } = await swarmSearch({
       query: args.query,
       mode: args.mode,
+      budget: args.budget,
       topN: args.top_n,
       region: args.region,
       paths: args.paths,
