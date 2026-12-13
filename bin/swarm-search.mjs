@@ -9,6 +9,7 @@ const USAGE = `swarm-search — parallel LLM workers + one synthesizer
 
 Usage:
   swarm-search run "<question>" [--workers N|auto] [--rounds 1|2] [--round2 gaps|critique]
+                                [--budget fast|deep|extended]
                                 [--provider P] [--model M] [--paths a,b] [--mode web|files|serp]
                                 [--serp] [--top-n N] [--region RU]
                                 [--synth-provider P] [--synth-model M] [--language ru] [--rank auto|on|off] [--json]
@@ -118,6 +119,7 @@ async function main() {
       const { markdown, report } = await swarmSearch({
         query,
         workers: flags.workers,
+        budget: flags.budget,
         provider: flags.provider,
         model: flags.model,
         paths: flags.paths ? String(flags.paths).split(',') : [],

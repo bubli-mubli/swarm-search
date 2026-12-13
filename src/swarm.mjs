@@ -38,6 +38,28 @@ export const DEFAULTS = {
   maxRetries: 4,
 };
 
+export const BUDGETS = Object.freeze({
+  fast: Object.freeze({ mode: 'fast', workers: 1, rounds: 1 }),
+  deep: Object.freeze({ mode: 'deep', workers: 4, rounds: 2 }),
+  extended: Object.freeze({ mode: 'extended', workers: 8, rounds: 2 }),
+});
+
+export function isBudgetMode(value) {
+  return typeof value === 'string' && Object.hasOwn(BUDGETS, value.trim().toLowerCase());
+}
+
+export function resolveBudget(opts = {}) {
+  const supplied = opts.budget && typeof opts.budget === 'object' ? opts.budget.mode : opts.budget;
+  const value = supplied ?? (isBudgetMode(opts.mode) ? opts.mode : undefined);
+  if (value === undefined || value === null || value === '' || value === 'auto') {
+    return { mode: 'auto', workers: null, rounds: null };
+  }
+  const mode = String(value).trim().toLowerCase();
+  const budget = BUDGETS[mode];
+  if (!budget) throw new Error(`budget must be fast, deep or extended (got ${value})`);
+  return { ...budget };
+}
+
 const FILES_API_BY_CLI = new Map([
   ['claude-cli', 'anthropic'], ['codex-cli', 'openai'], ['gemini-cli', 'google'],
 ]);
@@ -654,8 +676,16 @@ export async function swarmSearch(opts) {
   if (!query) throw new Error('query is required');
   const russian = /^(ru|russian|рус)/i.test(opts.language || '') || /[а-яё]/i.test(query);
 
-  const fixedWorkers = resolveWorkers(opts.workers);
-  const rounds = Number(opts.rounds) === 2 ? 2 : DEFAULTS.rounds === 2 ? 2 : 1;
+  const budget = resolveBudget(opts);
+  const requestedWorkers = resolveWorkers(opts.workers);
+  const fixedWorkers = budget.mode === 'auto'
+    ? requestedWorkers
+    : requestedWorkers ? Math.min(requestedWorkers, budget.workers) : budget.workers;
+  const configuredRounds = Number(opts.rounds) === 2 ? 2 : DEFAULTS.rounds === 2 ? 2 : 1;
+  const explicitRounds = opts.rounds !== undefined && opts.rounds !== null && opts.rounds !== '';
+  const rounds = budget.mode === 'auto'
+    ? configuredRounds
+    : explicitRounds ? Math.min(configuredRounds, budget.rounds) : budget.rounds;
   const round2Mode = opts.round2 === 'critique' || (!opts.round2 && DEFAULTS.round2 === 'critique') ? 'critique' : 'gaps';
   const timeoutMs = Number(opts.timeoutMs) || DEFAULTS.timeoutMs;
   const signal = opts.signal;
@@ -677,7 +707,8 @@ export async function swarmSearch(opts) {
     if (signal?.aborted) throw new Error('cancelled');
   };
   const paths = (opts.paths || []).filter(Boolean);
-  const mode = opts.serp ? 'serp' : opts.mode && opts.mode !== 'auto' ? opts.mode : paths.length ? 'files' : 'web';
+  const requestedMode = isBudgetMode(opts.mode) ? undefined : opts.mode;
+  const mode = opts.serp ? 'serp' : requestedMode && requestedMode !== 'auto' ? requestedMode : paths.length ? 'files' : 'web';
   const serpRequest = mode === 'serp' ? serpOptions(opts) : null;
   const progress = (msg) => opts.onProgress?.(msg);
 
@@ -1051,7 +1082,8 @@ export async function swarmSearch(opts) {
       web: false,
     }));
   } else {
-    let angles = Array.isArray(opts.angles) && opts.angles.length ? opts.angles.slice(0, DEFAULTS.maxWorkers) : null;
+    const angleCap = budget.mode === 'auto' ? DEFAULTS.maxWorkers : fixedWorkers;
+    let angles = Array.isArray(opts.angles) && opts.angles.length ? opts.angles.slice(0, angleCap) : null;
     if (angles) plannedBy = 'caller';
     if (!angles) {
       const cap = fixedWorkers ?? DEFAULTS.maxAutoWorkers;
@@ -1279,8 +1311,12 @@ export async function swarmSearch(opts) {
   const skippedNote = mode === 'files' && skippedProviders.length
     ? ` · skipped: ${skippedProviders.map((s) => `${s.id} (${s.reason})`).join(', ')}`
     : '';
+  const roundLabel = (count) => `${count} round${count === 1 ? '' : 's'}`;
+  const budgetNote = budget.mode === 'auto'
+    ? `budget: auto (${fixedWorkers ? `${fixedWorkers} workers` : `up to ${DEFAULTS.maxAutoWorkers} workers`}, ${roundLabel(rounds)})`
+    : `budget: ${budget.mode} (${budget.workers} worker${budget.workers === 1 ? '' : 's'}, ${roundLabel(budget.rounds)})`;
   const footer =
-    `\n\n---\n_swarm-search · mode: ${mode} · workers: ${round1.length} (${plannedBy}; ${useful1.length} useful, ${failed1.length} failed)` +
+    `\n\n---\n_swarm-search · mode: ${mode} · workers: ${round1.length} (${plannedBy}; ${useful1.length} useful, ${failed1.length} failed) · ${budgetNote}` +
     (rounds === 2 ? ` · round 2: ${round2Note}` : '') +
     (retried ? ` · retried ${retried}` : '') +
     (mode === 'web' ? ` · status: ${status}` : '') +
@@ -1305,6 +1341,11 @@ export async function swarmSearch(opts) {
     report: {
       query,
       mode,
+      budget: {
+        mode: budget.mode,
+        workers: budget.mode === 'auto' ? fixedWorkers : budget.workers,
+        rounds,
+      },
       ...(mode === 'web' || synthesisFailure ? { status } : {}),
       plannedBy,
       rounds,
