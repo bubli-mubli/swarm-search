@@ -9,6 +9,8 @@ const receipts = new WeakSet();
 const key = (url) => url.replace(/\/+$/, '');
 const urlsIn = (text) => [...new Set((String(text).match(URL_RE) || []).map((u) => u.replace(/[.,;:!?]+$/, '')))];
 const normalize = (text) => text.normalize('NFC').replace(/\s+/gu, ' ').trim();
+const SOFT_404_MIN_TEXT_LENGTH = 80;
+const SOFT_404_MARKERS = /\b404\b|not[\s-]+found|страниц[а-яё]*\s+не\s+найден[а-яё]*/iu;
 
 export function stripVerification(text) {
   return String(text || '').replace(/\bVERIFIED\s*=\s*(?:yes|no|unverified)\b(?:\s*\([^\n)]*\))?/gi,
@@ -38,6 +40,14 @@ function titleText(body) {
 
 function pageFingerprint(body) {
   return { body: pageText(body), title: titleText(body), bytes: Buffer.byteLength(body) };
+}
+
+function isSuspiciousPage(url, page) {
+  const finalUrl = new URL(page.final_url || url);
+  const requestedUrl = new URL(url);
+  return finalUrl.pathname === '/' || finalUrl.pathname !== requestedUrl.pathname ||
+    page.body.length < SOFT_404_MIN_TEXT_LENGTH ||
+    SOFT_404_MARKERS.test(page.title) || SOFT_404_MARKERS.test(page.body);
 }
 
 function hashShingle(shingle) {
@@ -174,7 +184,7 @@ export async function verifyWorkerSources(text, {
             }
             else if (!page.body.includes(normalize(quote))) evidence.reason = 'quote_not_found';
             else {
-              const baseline = page.title || page.bytes >= 64
+              const baseline = isSuspiciousPage(url, page)
                 ? await missingPageBaseline(page.final_url, soft404Cache, controller.signal) : null;
               if (looksLikeSoft404(page, baseline)) {
                 evidence.reason = 'soft_404';

@@ -5,8 +5,8 @@ import { promises as dns } from 'node:dns';
 import { verifyWorkerSources } from '../src/web-verification.mjs';
 
 const publicAddress = { address: '93.184.216.34', family: 4 };
-const placeholder = '<html><head><title>Page unavailable</title></head>' +
-  '<body><p>This article is not available.</p><p>Exact quote</p></body></html>';
+const placeholder = '<html><head><title>404 Not Found</title></head>' +
+  '<body><h1>Page not found</h1><p>This article does not exist.</p><p>Exact quote</p></body></html>';
 
 async function server(t, handler) {
   const requests = [];
@@ -52,6 +52,10 @@ test('FAILS_ON_OLD: identical HTTP 200 placeholders are rejected as soft_404', a
 test('a real article is accepted when the missing-page response is different', async (t) => {
   const { base, requests } = await server(t, (req, res) => {
     if (req.url === '/article') {
+      res.writeHead(302, { location: '/reports/13-november' }).end();
+      return;
+    }
+    if (req.url === '/reports/13-november') {
       res.end('<html><head><title>Published date</title></head><body>' +
         '<p>The event happened on 13 November and the detailed report is available.</p>' +
         '<p>Exact quote</p></body></html>');
@@ -61,8 +65,27 @@ test('a real article is accepted when the missing-page response is different', a
   });
   const checked = await verifyWorkerSources(finding(`${base}/article`));
 
-  assert.deepEqual(requests.slice(0, 1), ['/article']);
-  assert.equal(requests.length, 2);
+  assert.deepEqual(requests.slice(0, 2), ['/article', '/reports/13-november']);
+  assert.equal(requests.length, 3);
+  assert.equal(checked.sourceVerification[0].verified, 'yes');
+  assert.equal(checked.sourceVerification[0].source_status, 'ok');
+  assert.equal(checked.sourceVerification[0].reason, undefined);
+  assert.match(checked.text, /VERIFIED=yes/);
+});
+
+test('a complete article does not request a missing-page baseline', async (t) => {
+  const { base, requests } = await server(t, (req, res) => {
+    if (req.url === '/article') {
+      res.end('<html><head><title>Published report</title></head><body><article>' +
+        `<p>${'The detailed report explains the events and their consequences. '.repeat(40)}</p>` +
+        '<p>Exact quote</p></article></body></html>');
+      return;
+    }
+    res.end(placeholder);
+  });
+  const checked = await verifyWorkerSources(finding(`${base}/article`));
+
+  assert.deepEqual(requests, ['/article']);
   assert.equal(checked.sourceVerification[0].verified, 'yes');
   assert.equal(checked.sourceVerification[0].source_status, 'ok');
   assert.equal(checked.sourceVerification[0].reason, undefined);
