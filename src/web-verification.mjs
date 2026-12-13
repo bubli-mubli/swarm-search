@@ -9,7 +9,7 @@ const receipts = new WeakSet();
 const key = (url) => url.replace(/\/+$/, '');
 const urlsIn = (text) => [...new Set((String(text).match(URL_RE) || []).map((u) => u.replace(/[.,;:!?]+$/, '')))];
 const normalize = (text) => text.normalize('NFC').replace(/\s+/gu, ' ').trim();
-const SOFT_404_MIN_TEXT_LENGTH = 80;
+const SOFT_404_MIN_TEXT_LENGTH = 1500;
 const SOFT_404_MARKERS = /\b404\b|not[\s-]+found|страниц[а-яё]*\s+не\s+найден[а-яё]*/iu;
 
 export function stripVerification(text) {
@@ -39,14 +39,17 @@ function titleText(body) {
 }
 
 function pageFingerprint(body) {
-  return { body: pageText(body), title: titleText(body), bytes: Buffer.byteLength(body) };
+  return {
+    body: pageText(body), title: titleText(body), bytes: Buffer.byteLength(body),
+    document: /<(?:html|head|title|body)\b/i.test(body),
+  };
 }
 
 function isSuspiciousPage(url, page) {
   const finalUrl = new URL(page.final_url || url);
   const requestedUrl = new URL(url);
-  return finalUrl.pathname === '/' || finalUrl.pathname !== requestedUrl.pathname ||
-    page.body.length < SOFT_404_MIN_TEXT_LENGTH ||
+  const redirected = finalUrl.pathname === '/' || finalUrl.pathname !== requestedUrl.pathname;
+  return (page.document && (redirected || page.body.length < SOFT_404_MIN_TEXT_LENGTH)) ||
     SOFT_404_MARKERS.test(page.title) || SOFT_404_MARKERS.test(page.body);
 }
 
