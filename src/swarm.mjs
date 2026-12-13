@@ -758,6 +758,7 @@ export async function swarmSearch(opts) {
   let retried = 0;
   const attempts = [];
   const failures = new Map();
+  const soft404Cache = new Map();
   const fallbacks = (available ?? []).map(provider => ({ provider, model: provider.defaultModel })).filter(compatible);
   const isCli = ({ provider }) => provider.kind === 'cli';
   const sandboxIssue = mode === 'files' && [...slots, ...synthPool, ...fallbacks].some(isCli)
@@ -949,7 +950,7 @@ export async function swarmSearch(opts) {
         : [];
       if (mode === 'files') {
         const res = await call(slot, job, `${stage} worker ${i + 1}`, { modelFallbacks });
-        const checked = { ...res, ...await verifyWorkerSources(res.text, { timeoutMs, signal, mode }) };
+        const checked = { ...res, ...await verifyWorkerSources(res.text, { timeoutMs, signal, mode, soft404Cache }) };
         if (res.provider === slot.provider.id && res.model === slot.model) return checked;
         retried += 1;
         return { ...checked, retriedFrom: slot.provider.id };
@@ -961,7 +962,7 @@ export async function swarmSearch(opts) {
       const sourced = workerSources(res);
       const workerStatus = ['ok', 'ok_empty'].includes(res.sourceResult.status) ? res.status : 'unavailable';
       const checked = await withDeadline(verificationSignal => verifyWorkerSources(sourced.text, {
-        timeoutMs, signal: verificationSignal, sources: res.sources, status: workerStatus,
+        timeoutMs, signal: verificationSignal, sources: res.sources, status: workerStatus, soft404Cache,
       }), remainingMs(), signal, `${stage} worker ${i + 1}: source verification`);
       return { ...res, ...sourced, ...checked,
         status: sourceStatus(checked.facts, ['unavailable', 'partial'].includes(workerStatus) ? workerStatus : sourced.status) };

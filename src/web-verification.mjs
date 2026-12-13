@@ -1,4 +1,5 @@
 // Evidence is produced by Node fetch at the worker stage, never by model/CLI assertions.
+import { randomUUID } from 'node:crypto';
 import { fetchSource } from './source-fetch.mjs';
 import { responseFormat, URL_RE, PATH_LINE_RE } from './response-format.mjs';
 export { URL_RE, PATH_LINE_RE } from './response-format.mjs';
@@ -30,6 +31,78 @@ function pageText(body) {
     }));
 }
 
+function titleText(body) {
+  const match = /<title\b[^>]*>([\s\S]*?)<\/title\s*>/i.exec(body);
+  return match ? pageText(match[1]) : '';
+}
+
+function pageFingerprint(body) {
+  return { body: pageText(body), title: titleText(body), bytes: Buffer.byteLength(body) };
+}
+
+function hashShingle(shingle) {
+  let hash = 2166136261;
+  for (let i = 0; i < shingle.length; i++) {
+    hash ^= shingle.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+function shingleSet(text) {
+  const words = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+  if (!words.length) return new Set();
+  const width = Math.min(5, words.length);
+  const hashes = new Set();
+  for (let i = 0; i <= words.length - width; i++) {
+    hashes.add(hashShingle(words.slice(i, i + width).join(' ')));
+  }
+  return hashes;
+}
+
+function textSimilarity(left, right) {
+  if (left === right) return 1;
+  const a = shingleSet(left);
+  const b = shingleSet(right);
+  if (!a.size || !b.size) return 0;
+  let common = 0;
+  for (const hash of a) if (b.has(hash)) common += 1;
+  return (2 * common) / (a.size + b.size);
+}
+
+function looksLikeSoft404(page, baseline) {
+  if (page.status !== 200 || baseline?.status !== 200) return false;
+  const largest = Math.max(page.bytes, baseline.bytes, 1);
+  if (Math.abs(page.bytes - baseline.bytes) / largest > 0.12) return false;
+  const similarity = textSimilarity(page.body, baseline.body);
+  if (similarity < 0.9) return false;
+  if (page.title && baseline.title) return textSimilarity(page.title, baseline.title) >= 0.8;
+  return !page.title && !baseline.title && similarity >= 0.97;
+}
+
+async function missingPageBaseline(url, cache, signal) {
+  const origin = new URL(url).origin;
+  if (cache.has(origin)) return cache.get(origin);
+  const probe = new URL(url);
+  probe.pathname = `/.swarm-search-missing-${randomUUID()}`;
+  probe.search = '';
+  probe.hash = '';
+  const pending = (async () => {
+    try {
+      const response = await fetchSource(probe.href, { signal });
+      if (response.status === 200) {
+        return { status: 200, ...pageFingerprint(await readBody(response)) };
+      }
+      await response.body?.cancel();
+    } catch {
+      // A timeout or network/5xx failure is inconclusive, not proof that the source is invented.
+    }
+    return null;
+  })();
+  cache.set(origin, pending);
+  return pending;
+}
+
 async function readBody(response) {
   // Bound memory as well as time; incomplete bodies never provide evidence.
   const reader = response.body?.getReader();
@@ -49,7 +122,9 @@ async function readBody(response) {
   }
 }
 
-export async function verifyWorkerSources(text, { timeoutMs = 10_000, signal, mode = 'web', sources = [], status } = {}) {
+export async function verifyWorkerSources(text, {
+  timeoutMs = 10_000, signal, mode = 'web', sources = [], status, soft404Cache = new Map(),
+} = {}) {
   const clean = stripVerification(text);
   const lines = clean.split('\n');
   const sourceVerification = [];
@@ -80,9 +155,10 @@ export async function verifyWorkerSources(text, { timeoutMs = 10_000, signal, mo
           if (!pages.has(url)) {
             try {
               const response = await fetchSource(url, { signal: controller.signal });
-              const body = response.status === 200 ? pageText(await readBody(response)) : '';
+              const fingerprint = response.status === 200 ? pageFingerprint(await readBody(response)) : null;
               if (response.status !== 200) await response.body?.cancel();
-              pages.set(url, { status: response.status, body, fetched_at: new Date().toISOString() });
+              pages.set(url, { status: response.status, ...(fingerprint || {}), final_url: response.url || url,
+                fetched_at: new Date().toISOString() });
             } catch (error) {
               pages.set(url, { reason: error?.code === 'blocked_address' ? 'blocked_address' : 'no_fetch',
                 fetched_at: new Date().toISOString() });
@@ -98,9 +174,16 @@ export async function verifyWorkerSources(text, { timeoutMs = 10_000, signal, mo
             }
             else if (!page.body.includes(normalize(quote))) evidence.reason = 'quote_not_found';
             else {
-              evidence.verified = 'yes';
-              evidence.source_status = 'ok';
-              delete evidence.reason;
+              const baseline = page.title || page.bytes >= 64
+                ? await missingPageBaseline(page.final_url, soft404Cache, controller.signal) : null;
+              if (looksLikeSoft404(page, baseline)) {
+                evidence.reason = 'soft_404';
+                evidence.source_status = 'unavailable';
+              } else {
+                evidence.verified = 'yes';
+                evidence.source_status = 'ok';
+                delete evidence.reason;
+              }
             }
           }
         }
