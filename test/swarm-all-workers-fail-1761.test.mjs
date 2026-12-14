@@ -8,8 +8,8 @@ import { mockAvailable } from './helpers.mjs';
 const query = 'What changed in the fixture?';
 const angles = Array.from({ length: 6 }, (_, index) => `Fixture angle ${index + 1}`);
 const finding = { text: '- Fixture finding (https://example.org/finding)' };
-const timeout = () => Object.assign(new Error('fixture timed out'), { code: 'ETIMEDOUT' });
-const unknownAgy = () => new ProviderError('agy exited with code 1');
+const timeout = () => new ProviderError('arcodex exited with code 7', { stderr: 'fixture timed out' });
+const unknownAgy = () => new ProviderError('agy exited with code 1', { stderr: 'agy stderr marker' });
 
 test('six workers fall through timeout and unknown_error to claude-cli', { timeout: 5000 }, async (t) => {
   mockAvailable(t, ['arcodex-cli', 'agy-cli', 'claude-cli']);
@@ -50,7 +50,11 @@ test('without claude-cli all workers fail quickly with a reason per engine', { t
       assert.equal(workerLines.length, 6);
       for (const line of workerLines) {
         assert.match(line, /arcodex-cli: timeout/);
+        assert.match(line, /arcodex exited with code 7/);
+        assert.match(line, /fixture timed out/);
         assert.match(line, /agy-cli: unknown_error/);
+        assert.match(line, /agy exited with code 1/);
+        assert.match(line, /agy stderr marker/);
       }
       return true;
     },

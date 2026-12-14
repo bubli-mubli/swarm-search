@@ -684,3 +684,74 @@ started: 2026-12-14T19:11:26Z
 exit_code: 0
 finished: 2026-12-14T19:11:37Z
 
+===== RUN 3: updated 1761 regression test on clean origin/main (test file copied unchanged) @ a15a39e4f83b8b2b08ef5e9031bec6abf2b6e11f =====
+started: 2026-12-14T19:13:28Z
+✖ six workers fall through timeout and unknown_error to claude-cli (23.01833ms)
+✖ without claude-cli all workers fail quickly with a reason per engine (11.31674ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 0
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 311.518994
+
+✖ failing tests:
+
+test at test/swarm-all-workers-fail-1761.test.mjs:14:1
+✖ six workers fall through timeout and unknown_error to claude-cli (23.01833ms)
+  Error: No answer — workers failed: 6/6
+  All 6 workers returned nothing.
+  - worker 1 (agy-cli): unknown_error
+  - worker 2 (agy-cli): unknown_error
+  - worker 3 (agy-cli): unknown_error
+  - worker 4 (agy-cli): unknown_error
+  - worker 5 (arcodex-cli): timeout
+  - worker 6 (arcodex-cli): timeout
+  
+  ## Source outcomes
+  found=0, empty=0, failed=10 (timeout=6, unknown_error=4)
+  Answer is incomplete: source failures do not mean an empty result.
+  - Worker 1 (arcodex-cli): timeout
+  - Worker 1 (agy-cli:gemini-3.8-flash-low): unknown_error
+  - Worker 2 (arcodex-cli): timeout
+  - Worker 2 (agy-cli:gemini-3.8-flash-low): unknown_error
+  - Worker 3 (arcodex-cli): timeout
+  - Worker 3 (agy-cli:gemini-3.8-flash-low): unknown_error
+  - Worker 4 (arcodex-cli): timeout
+  - Worker 4 (agy-cli:gemini-3.8-flash-low): unknown_error
+  - Worker 5 (arcodex-cli): timeout
+  - Worker 6 (arcodex-cli): timeout
+      at swarmSearch (file:///tmp/1761-origin-main.3IBRuB/src/swarm.mjs:1169:25)
+      at async TestContext.<anonymous> (file:///tmp/1761-origin-main.3IBRuB/test/swarm-all-workers-fail-1761.test.mjs:26:32)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    status: 'partial',
+    workers: [ { id: 1, label: 'Fixture angle 1', provider: 'agy-cli', model: 'gemini-3.8-flash-low', ok: false, text: '', error: 'unknown_error', sourceResult: [Object], sourceAttempts: [Array], usage: undefined, source_url: null, fetched_at: '2026-12-14T19:13:28.465Z', status: 'unavailable', facts: [], sourceResults: [Array] }, { id: 2, label: 'Fixture angle 2', provider: 'agy-cli', model: 'gemini-3.8-flash-low', ok: false, text: '', error: 'unknown_error', sourceResult: [Object], sourceAttempts: [Array], usage: undefined, source_url: null, fetched_at: '2026-12-14T19:13:28.465Z', status: 'unavailable', facts: [], sourceResults: [Array] }, { id: 3, label: 'Fixture angle 3', provider: 'agy-cli', model: 'gemini-3.8-flash-low', ok: false, text: '', error: 'unknown_error', sourceResult: [Object], sourceAttempts: [Array], usage: undefined, source_url: null, fetched_at: '2026-12-14T19:13:28.465Z', status: 'unavailable', facts: [], sourceResults: [Array] }, { id: 4, label: 'Fixture angle 4', provider: 'agy-cli', model: 'gemini-3.8-flash-low', ok: false, text: '', error: 'unknown_error', sourceResult: [Object], sourceAttempts: [Array], usage: undefined, source_url: null, fetched_at: '2026-12-14T19:13:28.465Z', status: 'unavailable', facts: [], sourceResults: [Array] }, { id: 5, label: 'Fixture angle 5', provider: 'arcodex-cli', model: '', ok: false, text: '', error: 'timeout', sourceResult: [Object], sourceAttempts: [Array], usage: undefined, source_url: null, fetched_at: '2026-12-14T19:13:28.465Z', status: 'unavailable', facts: [], sourceResults: [Array] }, { id: 6, label: 'Fixture angle 6', provider: 'arcodex-cli', model: '', ok: false, text: '', error: 'timeout', sourceResult: [Object], sourceAttempts: [Array], usage: undefined, source_url: null, fetched_at: '2026-12-14T19:13:28.465Z', status: 'unavailable', facts: [], sourceResults: [Array] } ],
+    sourceSummary: { total: 10, found: 0, empty: 0, failed: 10, reasons: { timeout: 6, unknown_error: 4 } }
+  }
+
+test at test/swarm-all-workers-fail-1761.test.mjs:39:1
+✖ without claude-cli all workers fail quickly with a reason per engine (11.31674ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /arcodex-cli: timeout/. Input:
+  
+  '- worker 1 (agy-cli): unknown_error'
+  
+      at Object.<anonymous> (file:///tmp/1761-origin-main.3IBRuB/test/swarm-all-workers-fail-1761.test.mjs:52:16)
+      at expectedException (node:assert:578:17)
+      at expectsError (node:assert:703:21)
+      at strict.rejects (node:assert:769:3)
+      at async TestContext.<anonymous> (file:///tmp/1761-origin-main.3IBRuB/test/swarm-all-workers-fail-1761.test.mjs:45:3)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '- worker 1 (agy-cli): unknown_error',
+    expected: /arcodex-cli: timeout/,
+    operator: 'match',
+    diff: 'simple'
+  }
+exit_code: 1
+finished: 2026-12-14T19:13:28Z
+
