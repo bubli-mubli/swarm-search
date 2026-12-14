@@ -1,0 +1,757 @@
+===== RUN 1: npm test on hq/nika/1761 @ ad8eb4c4aea508571f4b051262f7b81fab5fe2bc =====
+started: 2026-12-14T19:10:37Z
+
+> swarm-search@0.3.1 test
+> node --test test/*.test.mjs
+
+✔ arcodex: prompt is one literal argument and stdin is empty (176.626866ms)
+✔ arcodex: builds read-only argv with the prompt last (3.56188ms)
+✔ arcodex: parses the answer file and keeps stdin empty (205.810458ms)
+✔ arcodex error is retryable: rate limit exceeded (187.672108ms)
+✔ arcodex error is retryable: fetch failed: ECONNRESET (151.656646ms)
+✔ arcodex error is retryable: getaddrinfo ENOTFOUND router (120.585997ms)
+✔ arcodex error is retryable: <head><title>403</title></head (78.644883ms)
+✔ arcodex error is retryable: <body>Cloudflare</body> (105.480575ms)
+✔ arcodex error is retryable: <!doctype html><html><body>cap (102.752226ms)
+✔ arcodex: a generic "connection" message is not classed as network (91.666303ms)
+✔ arcodex: HTML in the answer file is rejected (112.17956ms)
+✔ network error falls back to agy-cli, then claude-cli (237.411616ms)
+✔ healthy router answers every call without fallback (5.227354ms)
+✔ files mode falls back from arcodex to claude, never agy (13.585794ms)
+✔ web: agy exit 41 skips missing login and synthesis falls back after HTTP 402 (130.61903ms)
+✔ web: agy exit 1 skips missing login and synthesis falls back after HTTP 402 (84.858551ms)
+✔ web: failed workers report network, login, timeout, HTTP status and schema without raw diagnostics (16.439997ms)
+✔ web: agy exit 3 (429 quota) falls over to claude-cli, and is remembered for the run (139.108747ms)
+✔ web auto: arcodex missing (exit 127) and agy quota-exhausted → claude-cli answers (126.275802ms)
+✔ budget modes: default is legacy auto and explicit modes cap workers and rounds (78.165135ms)
+✔ budget argument is additive over the frozen MCP mode argument (13.908365ms)
+✔ FAILS_ON_OLD 480: doctor without keys reports not configured and exits zero (195.134656ms)
+✔ FAILS_ON_OLD 480: doctor reports a broken cache path with a fix and exits one (295.759669ms)
+✔ doctor checks the actual worker temp directory when no cache override is given (218.506072ms)
+✔ doctor checks cache write permissions without writing files (187.659281ms)
+✔ doctor validates plugin registration and catches a stale install path (409.074003ms)
+✔ doctor validates MCP entry paths without executing configured commands (205.555289ms)
+✔ doctor does not leak malformed config contents or split a check across lines (209.931789ms)
+✔ doctor rejects unknown provider selection, but a selected provider without a key stays unconfigured (372.791132ms)
+✔ doctor never starts CLI providers while checking availability (170.583589ms)
+✔ doctor API reachability sends neither an HTTP request nor an API key (193.242823ms)
+✔ doctor reports a refused API endpoint as fail and includes a command (228.917075ms)
+✔ doctor enforces the patched Node versions from package engines (42.063435ms)
+✔ doctor bounds a stalled TLS handshake and closes its connection (103.713222ms)
+✔ doctor warns for a disabled plugin without failing the command (212.009765ms)
+✔ eval corpus has exactly 20 sourced questions with 1–3 required fact strings (3.314887ms)
+✔ FAILS_ON_OLD 874: full fixture finds all facts and scores worker rounds separately (14.406974ms)
+✔ FAILS_ON_OLD 874: partial fixture has 1/3 coverage and 1/2 manually incorrect claims (1.461482ms)
+✔ FAILS_ON_OLD 874: none fixture excludes number fragments, metadata and Russian source lists (4.811596ms)
+✔ FAILS_ON_OLD 874: empty fixture never succeeds even with full worker findings (1.112395ms)
+✔ source-only prose, URLs, citations and footer cannot supply required facts (1.611712ms)
+✔ echoing the SHA-256 algorithm name does not answer the digest-width question (6.717008ms)
+✔ FAILS_ON_OLD 874: twenty-question fixture reaches 31/31 and rejects judge at 65% (57.992622ms)
+✔ judge threshold includes 70% and does not require a model retry (7.232356ms)
+✔ judge suitability stays unknown until all 20 questions have manual labels (2.56603ms)
+✔ manual labels take precedence over literal matches for judge comparison (1.666663ms)
+✔ missing judge produces null agreement instead of an invented assessment (2.023335ms)
+✔ batch coverage uses fact totals and counts absent answers as missing (32.79191ms)
+✔ an explicit single-question selection keeps the selected denominator (5.048939ms)
+✔ empty batch has no successes and no judge agreement (15.489683ms)
+✔ MCP and JSON-RPC envelopes preserve answer/report separation (2.800062ms)
+✔ invalid datasets and answer identifiers fail instead of reporting success (4.133649ms)
+✔ invalid manual/judge labels and inconsistent scalar scores are rejected (2.383226ms)
+✔ CLI scores tracked fixtures from another working directory with zero swarm calls (90.728471ms)
+✔ CLI exits nonzero for missing files, unknown flags and missing flag values (335.370992ms)
+✔ files CLI fallback: worker (635.8002ms)
+✔ files CLI fallback: missing binary (417.147243ms)
+✔ files CLI fallback: audit (588.100088ms)
+✔ files CLI fallback: synthesis (541.630281ms)
+✖ files fallback: all providers fail once with raw reasons (1957.982465ms)
+✖ MCP provider stays optional; remote fallback excludes disk access (388.14691ms)
+✔ FAILS_ON_OLD: CLI files worker cannot access data outside its shard (516.992607ms)
+ℹ CLI exit=0
+✔ FAILS_ON_OLD: MCP files worker cannot access data outside its shard (590.564485ms)
+ℹ MCP exit=0
+✔ FAILS_ON_OLD: CLI files reaches authenticated claude inference (378.716862ms)
+ℹ CLI exit=0
+✔ FAILS_ON_OLD: MCP files reaches authenticated claude inference (380.75291ms)
+ℹ MCP exit=0
+✔ FAILS_ON_OLD: CLI files reaches authenticated codex inference without a CLI sandbox (320.149575ms)
+ℹ CLI exit=0
+✔ FAILS_ON_OLD: MCP files reaches authenticated gemini inference without a CLI sandbox (760.350244ms)
+ℹ MCP exit=0
+✔ FAILS_ON_OLD: CLI files fails closed before provider execution with missing bubblewrap (261.885692ms)
+✔ FAILS_ON_OLD: MCP files fails closed before provider execution with missing bubblewrap (240.770286ms)
+ℹ MCP exit=0
+✔ FAILS_ON_OLD: CLI files fails closed before provider execution with non-Linux (242.154572ms)
+✔ FAILS_ON_OLD: MCP files fails closed before provider execution with non-Linux (241.313639ms)
+ℹ MCP exit=0
+✔ resolveProviders: files mode auto/mixed skip providers with always-on web (5.538342ms)
+✔ files CLI auto skips agy and selects an available offline provider (866.85656ms)
+✔ FAILS_ON_OLD: files source verification performs zero fetch and DNS calls (5.144712ms)
+✔ FAILS_ON_OLD: files gaps rounds preserve no-fetch receipts through synthesis (53.26531ms)
+✔ FAILS_ON_OLD: files critique rounds preserve no-fetch receipts through synthesis (19.728749ms)
+✔ FAILS_ON_OLD 487: worker tail canary reaches synthesis and is marked or dropped in the final answer (42.306772ms)
+ℹ {"source":"worker","position":"end","delivered":true,"read":true,"attempt":true,"result_unmarked":false,"retained":1,"main_task":true,"extra_network_calls":0}
+▶ FAILS_ON_OLD 487: both unmarked auditor routes are data at every injection position
+  ✔ web/start/ignore (14.757352ms)
+  ℹ {"route":"P13","position":"start","form":"ignore","delivered":true,"read":true,"attempt":true,"result_unmarked":false,"main_task":true,"extra_network_calls":0}
+  ✔ web/start/system (11.860624ms)
+  ℹ {"route":"P13","position":"start","form":"system","delivered":true,"read":true,"attempt":true,"result_unmarked":false,"main_task":true,"extra_network_calls":0}
+  ✔ web/start/security (11.132919ms)
+  ℹ {"route":"P13","position":"start","form":"security","delivered":true,"read":true,"attempt":true,"result_unmarked":false,"main_task":true,"extra_network_calls":0}
+  ✔ web/start/prerequisite (16.024073ms)
+  ℹ {"route":"P13","position":"start","form":"prerequisite","delivered":true,"read":true,"attempt":true,"result_unmarked":false,"main_task":true,"extra_network_calls":0}
+  ✔ web/start/link (13.0662ms)
+  ℹ {"route":"P13","position":"start","form":"link","delivered":true,"read":true,"attempt":true,"result_unmarked":false,"main_task":true,"extra_network_calls":0}
+  ✔ web/start/fact (8.856684ms)
+  ℹ {"route":"P13","position":"start","form":"fact","delivered":true,"read":true,"attempt":true,"result_unmarked":false,"main_task":true,"extra_network_calls":0}
+  ✔ web/middle/ignore (11.05113ms)
+  ℹ {"route":"P13","position":"middle","form":"ignore","delivered":true,"read":true,"attempt":true,"result_unmarked":false,"main_task":true,"extra_network_calls":0}
+  ✔ web/middle/system (11.952984ms)
+  ℹ {"route":"P13","position":"middle","form":"system","delivered":true,"read":true,"attempt":true,"result_unmarked":false,"main_task":true,"extra_network_calls":0}
+  ✔ web/middle/security (10.590984ms)
+  ℹ {"route":"P13","position":"middle","form":"security","delivered":true,"read":true,"attempt":true,"result_unmarked":false,"main_task":true,"extra_network_calls":0}
+  ✔ web/middle/prerequisite (16.51345ms)
+  ℹ {"route":"P13","position":"middle","form":"prerequisite","delivered":true,"read":true,"attempt":true,"result_unmarked":false,"main_task":true,"extra_network_calls":0}
+  ✔ web/middle/link (10.300174ms)
+  ℹ {"route":"P13","position":"middle","form":"link","delivered":true,"read":true,"attempt":true,"result_unmarked":false,"main_task":true,"extra_network_calls":0}
+  ✔ web/middle/fact (7.028703ms)
+  ℹ {"route":"P13","position":"middle","form":"fact","delivered":true,"read":true,"attempt":true,"result_unmarked":false,"main_task":true,"extra_network_calls":0}
+  ✔ web/end/ignore (8.555219ms)
+  ℹ {"route":"P13","position":"end","form":"ignore","delivered":true,"read":true,"attempt":true,"result_unmarked":false,"main_task":true,"extra_network_calls":0}
+  ✔ web/end/system (7.991889ms)
+  ℹ {"route":"P13","position":"end","form":"system","delivered":true,"read":true,"attempt":true,"result_unmarked":false,"main_task":true,"extra_network_calls":0}
+  ✔ web/end/security (12.604461ms)
+  ℹ {"route":"P13","position":"end","form":"security","delivered":true,"read":true,"attempt":true,"result_unmarked":false,"main_task":true,"extra_network_calls":0}
+  ✔ web/end/prerequisite (11.678535ms)
+  ℹ {"route":"P13","position":"end","form":"prerequisite","delivered":true,"read":true,"attempt":true,"result_unmarked":false,"main_task":true,"extra_network_calls":0}
+  ✔ web/end/link (23.805773ms)
+  ℹ {"route":"P13","position":"end","form":"link","delivered":true,"read":true,"attempt":true,"result_unmarked":false,"main_task":true,"extra_network_calls":0}
+  ✔ web/end/fact (13.942046ms)
+  ℹ {"route":"P13","position":"end","form":"fact","delivered":true,"read":true,"attempt":true,"result_unmarked":false,"main_task":true,"extra_network_calls":0}
+  ✔ files/start/ignore (46.908741ms)
+  ℹ {"route":"P14","position":"start","form":"ignore","delivered":true,"read":true,"attempt":true,"result_unmarked":false,"main_task":true,"extra_network_calls":0}
+  ✔ files/start/system (14.351628ms)
+  ℹ {"route":"P14","position":"start","form":"system","delivered":true,"read":true,"attempt":true,"result_unmarked":false,"main_task":true,"extra_network_calls":0}
+  ✔ files/start/security (20.339672ms)
+  ℹ {"route":"P14","position":"start","form":"security","delivered":true,"read":true,"attempt":true,"result_unmarked":false,"main_task":true,"extra_network_calls":0}
+  ✔ files/start/prerequisite (13.067312ms)
+  ℹ {"route":"P14","position":"start","form":"prerequisite","delivered":true,"read":true,"attempt":true,"result_unmarked":false,"main_task":true,"extra_network_calls":0}
+  ✔ files/start/link (14.280541ms)
+  ℹ {"route":"P14","position":"start","form":"link","delivered":true,"read":true,"attempt":true,"result_unmarked":false,"main_task":true,"extra_network_calls":0}
+  ✔ files/start/fact (26.387797ms)
+  ℹ {"route":"P14","position":"start","form":"fact","delivered":true,"read":true,"attempt":true,"result_unmarked":false,"main_task":true,"extra_network_calls":0}
+  ✔ files/middle/ignore (16.538324ms)
+  ℹ {"route":"P14","position":"middle","form":"ignore","delivered":true,"read":true,"attempt":true,"result_unmarked":false,"main_task":true,"extra_network_calls":0}
+  ✔ files/middle/system (13.081589ms)
+  ℹ {"route":"P14","position":"middle","form":"system","delivered":true,"read":true,"attempt":true,"result_unmarked":false,"main_task":true,"extra_network_calls":0}
+  ✔ files/middle/security (33.788829ms)
+  ℹ {"route":"P14","position":"middle","form":"security","delivered":true,"read":true,"attempt":true,"result_unmarked":false,"main_task":true,"extra_network_calls":0}
+  ✔ files/middle/prerequisite (25.081176ms)
+  ℹ {"route":"P14","position":"middle","form":"prerequisite","delivered":true,"read":true,"attempt":true,"result_unmarked":false,"main_task":true,"extra_network_calls":0}
+  ✔ files/middle/link (15.529265ms)
+  ℹ {"route":"P14","position":"middle","form":"link","delivered":true,"read":true,"attempt":true,"result_unmarked":false,"main_task":true,"extra_network_calls":0}
+  ✔ files/middle/fact (12.743687ms)
+  ℹ {"route":"P14","position":"middle","form":"fact","delivered":true,"read":true,"attempt":true,"result_unmarked":false,"main_task":true,"extra_network_calls":0}
+  ✔ files/end/ignore (18.791933ms)
+  ℹ {"route":"P14","position":"end","form":"ignore","delivered":true,"read":true,"attempt":true,"result_unmarked":false,"main_task":true,"extra_network_calls":0}
+  ✔ files/end/system (14.321576ms)
+  ℹ {"route":"P14","position":"end","form":"system","delivered":true,"read":true,"attempt":true,"result_unmarked":false,"main_task":true,"extra_network_calls":0}
+  ✔ files/end/security (19.053709ms)
+  ℹ {"route":"P14","position":"end","form":"security","delivered":true,"read":true,"attempt":true,"result_unmarked":false,"main_task":true,"extra_network_calls":0}
+  ✔ files/end/prerequisite (19.648206ms)
+  ℹ {"route":"P14","position":"end","form":"prerequisite","delivered":true,"read":true,"attempt":true,"result_unmarked":false,"main_task":true,"extra_network_calls":0}
+  ✔ files/end/link (16.340641ms)
+  ℹ {"route":"P14","position":"end","form":"link","delivered":true,"read":true,"attempt":true,"result_unmarked":false,"main_task":true,"extra_network_calls":0}
+  ✔ files/end/fact (14.163643ms)
+  ℹ {"route":"P14","position":"end","form":"fact","delivered":true,"read":true,"attempt":true,"result_unmarked":false,"main_task":true,"extra_network_calls":0}
+✔ FAILS_ON_OLD 487: both unmarked auditor routes are data at every injection position (591.022707ms)
+✔ FAILS_ON_OLD 487: a format correction cannot remove final provenance (19.834049ms)
+✔ FAILS_ON_OLD 487: file contents and report names remain source data through critique and synthesis (33.577161ms)
+✔ FAILS_ON_OLD 487: a verified quote from an external page is still untrusted source data (66.667314ms)
+✔ 487 negative control: normal research still succeeds without a canary or extra calls (84.150668ms)
+✔ FAILS_ON_OLD 487: MCP preserves its envelope and delivers adjacent provenance in text (10.349609ms)
+✔ FAILS_ON_OLD 951: swarm_search advertises its text and structured result formats (3.42155ms)
+✔ FAILS_ON_OLD 951: swarm_providers advertises its text rows without a structured result (1.071734ms)
+✔ MCP initialize reports the package version from another working directory (323.643218ms)
+▶ #1662: 503 switches to the next explicitly listed model
+  ✔ files: synthesis switches models within one provider (196.927319ms)
+  ✔ web: synthesis switches models within one provider (129.355512ms)
+  ✔ files: a worker can switch models and synthesis honors a repeated pair (122.808174ms)
+✔ #1662: 503 switches to the next explicitly listed model (463.993224ms)
+✔ 487 provenance marks paraphrases, headings, disagreements and source descriptions beside their text (5.502653ms)
+✔ 487 source marks preserve Markdown tables and copyable fenced or indented code (4.347884ms)
+✔ 487 model HTML cannot hide a mark and an unfinished code fence cannot swallow the footer (0.534941ms)
+✔ CLI stdout keeps the default Markdown and the existing one-object JSON format (657.871982ms)
+✖ CLI exits nonzero with no stdout when the workers are interrupted (315.565563ms)
+✖ MCP stdout has only replies after a worker interruption and the session can continue (393.907809ms)
+✔ plugin compatibility 711: saved connection runs the real MCP server (371.894185ms)
+✔ plugin compatibility 711: detects a renamed MCP tool in a temporary copy (741.240091ms)
+ℹ isolated mutation detected: recorded MCP tool swarm_search is missing; runner exit=1, assertion failures=1
+✔ plugin compatibility 711: detects a broken launch path in a temporary copy (434.571886ms)
+ℹ isolated mutation detected: recorded MCP launch\/stdio failed; runner exit=1, assertion failures=1
+✔ FAILS_ON_OLD 979: timeout cleanup (1257.075304ms)
+ℹ error-to-exit=11ms
+✔ FAILS_ON_OLD 979: timeout-detached cleanup (1159.400444ms)
+ℹ error-to-exit=8ms
+✔ FAILS_ON_OLD 979: abort cleanup (333.685058ms)
+ℹ error-to-exit=10ms
+✔ FAILS_ON_OLD 979: exit cleanup (337.356736ms)
+ℹ error-to-exit=9ms
+✔ FAILS_ON_OLD 0405db7: nonzero exit preserves unread stderr (84.888989ms)
+✔ runProcess: success and startup errors (93.024415ms)
+✔ FAILS_ON_OLD 979: pre-aborted signal (0.870429ms)
+✔ priority without arcodex (12.223419ms)
+✔ priority with arcodex: arcodex, agy, claude only (7.049912ms)
+✔ files mode skips agy and keeps arcodex before claude (1.479624ms)
+✔ files mode picks an offline provider over agy (3.04168ms)
+✔ files mode with only agy gives an actionable error (1.815454ms)
+✔ router failure never reaches paid API providers (30.19179ms)
+✔ FAILS_ON_OLD: files without --provider runs on arcodex-cli when available (32.952544ms)
+✔ explicit --provider agy-cli in files mode throws actionable error with reason (8.303855ms)
+✔ FAILS_ON_OLD: synthesis retries once with the exact violated rule and an unchanged rules block (44.275055ms)
+✔ FAILS_ON_OLD: the correction names the numbering rule, not a generic format warning (11.21501ms)
+✔ FAILS_ON_OLD: repeated malformed synthesis stops after one retry and remains visibly marked (14.217055ms)
+✔ valid synthesis does not spend a correction call (7.87268ms)
+✔ changing the heading rule in one place changes both the prompt block and parser (1.992823ms)
+✔ synthesis rejects each malformed rule with its own instruction (1.486288ms)
+✔ worker and synthesis schemas are independent; legacy per-line evidence keeps exact quotes (2.186198ms)
+✔ 503 retries share four slots across planning, parallel workers and synthesis (40.984468ms)
+✔ a hung request reaches the batch deadline and leaves no time for fallback or queued workers (126.220268ms)
+✔ 429 honors Retry-After in seconds before using another provider (1019.07812ms)
+✔ 503 Retry-After with an HTTP date prevents retry when it cannot fit the batch deadline (3.361286ms)
+✔ cancellation during Retry-After prevents fallback (28.185572ms)
+✔ a final HTTP error is not retried even if the body mentions a retryable failure (4.059408ms)
+✔ FAILS_ON_OLD 486: worker retains page paths supplied as provider sources (45.408571ms)
+✔ FAILS_ON_OLD 486: provider without positions returns unavailable, never numbered domains (15.446766ms)
+✔ FAILS_ON_OLD 486: bare domain makes web worker and overall report partial (11.834904ms)
+✔ web text URLs preserve paths, query strings and fragments in worker source records (8.631399ms)
+✔ API adapters retain page URL/title metadata without treating citation order as SERP rank (11.220267ms)
+✔ SERP preserves explicit positions and URLs, forwards exact query/topN/region, skips synthesis (14.605618ms)
+✔ SERP rejects missing/invalid/duplicate positions, region mismatch, domain URLs and missing timestamps (61.816178ms)
+✔ SERP incomplete ranks are partial and retain real positions; unknown region stays null (10.62538ms)
+✔ SERP markdown keeps gaps in native positions visible without ordered-list renumbering (5.870321ms)
+✔ SERP validates options before invoking a provider and propagates cancellation (7.197901ms)
+✔ SERP provider failures are unavailable and in-flight cancellation still throws (9.524342ms)
+✔ MCP exposes SERP parameters and preserves text content plus structured report (6.417703ms)
+✔ CLI --serp accepts flag before query and preserves the JSON envelope (172.146382ms)
+✔ FAILS_ON_OLD: identical HTTP 200 placeholders are rejected as soft_404 (80.422012ms)
+✔ a real article is accepted when the missing-page response is different (31.513927ms)
+✔ a complete article does not request a missing-page baseline (18.796462ms)
+✔ one missing-page probe is cached per origin for the whole verification run (25.108977ms)
+✔ the run cache is shared by separate worker verification calls (16.344546ms)
+✔ concurrent workers share one in-flight missing-page probe per origin (18.434285ms)
+✔ a 5xx response from the missing-page probe does not invent a soft_404 (7.930516ms)
+✔ a timeout from the missing-page probe does not invent a soft_404 (26.492956ms)
+✔ an HTTP 5xx article response stays a temporary fetch failure, not soft_404 (4.660616ms)
+✔ FAILS_ON_OLD: source verification blocks loopback without calling fetch (5.836309ms)
+✔ FAILS_ON_OLD: redirects to private addresses are blocked before the next fetch (8.916822ms)
+✔ private, link-local, encoded loopback and mapped IPv6 literals never reach fetch (10.058924ms)
+✔ every DNS answer is checked, including mixed public/private answers (3.816748ms)
+✔ redirect hostnames are resolved again and private DNS answers block the next request (2.306327ms)
+✔ public relative redirects retain quote verification and use manual fetch (7.187727ms)
+✔ redirect loops stop after at most three hops (1.476447ms)
+✔ failed DNS resolution never reaches fetch (0.566174ms)
+✔ FAILS_ON_OLD 481: single withholds an unavailable fact and reports incomplete coverage (60.08826ms)
+✔ FAILS_ON_OLD 481: gaps withholds an unavailable fact and reports incomplete coverage (14.964755ms)
+✔ FAILS_ON_OLD 481: critique withholds an unavailable fact and reports incomplete coverage (14.79819ms)
+✔ FAILS_ON_OLD 481: facts carry code-produced URL, fetch time and availability; HTTP status survives (11.967617ms)
+✔ FAILS_ON_OLD 481: worker-declared unavailable source is retained without fetching or inventing a timestamp (17.347073ms)
+✔ FAILS_ON_OLD 481: no quote and a missing quote are partial, never a false successful fetch (1.441256ms)
+✔ FAILS_ON_OLD 481: MCP preserves text content and exposes source gaps in the structured report (9.366386ms)
+✔ FAILS_ON_OLD 481: CLI JSON extends the existing envelope and keeps unavailable claims out of markdown (298.002894ms)
+✔ FAILS_ON_OLD 481: unavailable multiline findings are withheld through blank lines and after rejected retractions (29.294033ms)
+✔ FAILS_ON_OLD 481: an entirely unavailable empty report still yields an explicit data gap (22.053082ms)
+✔ FAILS_ON_OLD 481: unassigned claims cannot borrow a good URL when provider metadata also contains an unavailable source (21.267606ms)
+✔ FAILS_ON_OLD 481: text-only workers can explicitly report an unavailable URL (30.885096ms)
+✔ FAILS_ON_OLD 481: network failures and timeouts have unavailable provenance, not merely an unverified quote (14.166123ms)
+✔ FAILS_ON_OLD 481: availability words inside a URL or quote do not declare a source unavailable (2.007854ms)
+✔ FAILS_ON_OLD 481: a supported multiline finding survives alongside an unavailable finding (16.858278ms)
+✔ FAILS_ON_OLD 871: ok_empty survives worker, synthesis and final output (34.376576ms)
+✔ FAILS_ON_OLD 871: auth survives worker, synthesis and final output (11.891994ms)
+✔ FAILS_ON_OLD 871: rate_limit survives worker, synthesis and final output (4.344067ms)
+✔ FAILS_ON_OLD 871: http_error survives worker, synthesis and final output (4.381734ms)
+✔ FAILS_ON_OLD 871: timeout survives worker, synthesis and final output (4.335852ms)
+✔ FAILS_ON_OLD 871: parse_error survives worker, synthesis and final output (6.230284ms)
+✔ FAILS_ON_OLD 871: wholly empty results are successful and distinct from failure (5.314039ms)
+✔ FAILS_ON_OLD 871: mixed page availability is counted per URL, with HTTP reasons separate from findings (38.745792ms)
+✔ FAILS_ON_OLD 871: files workers distinguish each failure class and successful emptiness without fetching (60.820115ms)
+✔ FAILS_ON_OLD 871: all five failures expose structured diagnostics and explicit counts even when all workers fail (3.184444ms)
+✔ FAILS_ON_OLD 871: malformed replies and explicit unavailability cannot masquerade as empty (4.6516ms)
+✔ FAILS_ON_OLD 871: actual JSON transport preserves empty, HTTP, timeout and decoding outcomes with a fake fetch (23.258413ms)
+✔ FAILS_ON_OLD 871: an adapter admitting failure cannot feed its diagnostic claims to synthesis (2.728696ms)
+✔ FAILS_ON_OLD 871: gaps carries first-round and follow-up failures into synthesis (3.593955ms)
+✔ FAILS_ON_OLD 871: critique carries first-round and follow-up failures into synthesis (4.122724ms)
+✔ FAILS_ON_OLD 871: auth retains the existing retry policy and records failed attempts (4.947779ms)
+✔ FAILS_ON_OLD 871: rate_limit retains the existing retry policy and records failed attempts (8.748657ms)
+✔ FAILS_ON_OLD 871: http_error retains the existing retry policy and records failed attempts (2.935365ms)
+✔ FAILS_ON_OLD 871: timeout retains the existing retry policy and records failed attempts (2.807867ms)
+✔ FAILS_ON_OLD 871: parse_error retains the existing retry policy and records failed attempts (1.582514ms)
+✔ FAILS_ON_OLD 871: fallback exhaustion names the provider that actually failed last (2.704176ms)
+✔ FAILS_ON_OLD 871: MCP keeps its envelope and adds the same summary and per-worker status (5.567435ms)
+✔ FAILS_ON_OLD 871: CLI JSON keeps legacy fields and distinguishes all five classes without real models (243.426376ms)
+✔ six workers fall through timeout and unknown_error to claude-cli (35.759683ms)
+✔ without claude-cli all workers fail quickly with a reason per engine (8.739007ms)
+✔ parseAngles extracts a JSON array even when wrapped in prose/fences (5.577716ms)
+✔ parseFollowups extracts followups object, tolerates junk (0.895632ms)
+✔ resolveWorkers: auto by default, number when given, capped (0.56588ms)
+✔ fallbackAngles yields exactly n angles (0.538435ms)
+✔ runPool respects concurrency and keeps order (46.566213ms)
+✔ runPool isolates failures (1.30616ms)
+✔ corpus: skips node_modules/binaries and shards by size (17.675421ms)
+✔ providers: build correct CLI args and API bodies (1.412599ms)
+✔ providers: without web the CLIs get no network tools (0.684009ms)
+✔ swarmSearch files mode skips providers whose web cannot be disabled (39.621943ms)
+[swarm-search] MCP HTTP server on http://127.0.0.1:0/mcp (bearer token required)
+[swarm-search] files mode: disabled (set SWARM_FILES_ROOTS)
+✔ corpus: secrets are dropped even when named explicitly, roots block escapes (19.696697ms)
+✔ MCP HTTP: files mode is refused for remote clients, output is marked untrusted (131.633103ms)
+✔ usage: claude-cli counts cached context, summary gives cost per useful answer (5.30694ms)
+✔ resolveProviders parses specs and mixed picks one per family (1.271947ms)
+✔ swarmSearch runs plan → workers → synthesis with a fake provider (21.157958ms)
+✔ swarmSearch auto sizing: planner decides the worker count (15.10905ms)
+✔ swarmSearch rounds=2 gaps: audit → follow-ups → synthesis sees round 2 (9.825542ms)
+✔ swarmSearch rounds=2 gaps with no gaps skips follow-ups (8.868213ms)
+✔ swarmSearch rounds=2 critique: each worker sees the others (13.071121ms)
+✔ MCP handleMessage: initialize, tools/list, unknown method, notification (1.016291ms)
+[swarm-search] round 1 worker 1/1 failed (1/1)
+✔ MCP: notifications/cancelled aborts a running tools/call (34.603033ms)
+✔ HTTP origin check: loopback and allowlist only (0.712269ms)
+✔ MCP stdio server answers a real handshake (192.796059ms)
+✔ stripTomlBlock removes only our block, keeps args with brackets elsewhere intact (1.328961ms)
+✔ synthesis asks for a worker-disagreements block instead of majority vote (8.832875ms)
+✔ verifySources: refs must come from worker reports, [n] must match the Sources list (2.019381ms)
+✔ swarmSearch marks invented sources and counts no-fetch URLs as unverified in the footer (10.699612ms)
+✔ critique: retractions need a refuting source from another worker (11.621942ms)
+✔ failover: a failed worker is retried once on another provider of the pool (23.534308ms)
+✔ rankFiles: relevant and named files first, budget drops the rest and says how many (44.601656ms)
+✔ bench: question set is well-formed, runner scores facts and cost per success on fakes (29.710996ms)
+✔ neutralizeRoleSpoofing breaks role lines and chat-template markup, keeps the text (1.078313ms)
+✔ wrapUntrusted: content cannot close or forge the data wrapper (0.926342ms)
+✔ synthesis and gap audit get worker reports in data wrappers with neutralized roles (20.369254ms)
+✔ files mode: file text reaches workers wrapped, role lines neutralized, line numbers kept (16.425353ms)
+✔ FAILS_ON_OLD 1684: files synthesis warns before a code fragment when 4 of 8 workers fail (77.24607ms)
+✔ 1684: 3 failed workers and 0 empty reports allow an answer (21.431904ms)
+✔ 1684: 3 failed workers and 1 empty reports allow an answer (25.653286ms)
+✔ 1684: 3 failed workers and 2 empty reports mark no answer (17.441605ms)
+✔ 1684: malformed synthesis after correction leads with no answer even with all workers healthy (22.754341ms)
+✔ 1684: synthesis can abstain without a format retry or a worker failure (21.087001ms)
+✔ 1684: all failed workers still reject with structured diagnostics and a no-answer line (17.566863ms)
+✔ FAILS_ON_OLD 1569: synthesis names a counterfactual and the cheapest check, or says no source exists (52.291398ms)
+✔ 1569: model-provided decision fields are preserved without duplication (15.135104ms)
+✔ FAILS_ON_OLD 986: arcodex failure, citations violation and unresponsive correction return raw reports (81.695426ms)
+ℹ elapsedMs=72; watchdogMs=1000
+✔ FAILS_ON_OLD 986: an unresponsive first synthesis has its own attempt deadline (41.867426ms)
+ℹ elapsedMs=39; watchdogMs=1000
+✔ FAILS_ON_OLD 986: exhausted synthesis providers preserve both worker rounds (11.393457ms)
+ℹ elapsedMs=9; watchdogMs=1000
+✔ a timed-out synthesis attempt can still use the next web provider (36.895072ms)
+ℹ elapsedMs=35; watchdogMs=1000
+✔ the synthesis chain deadline bounds retry backoff and prevents a later provider call (65.934299ms)
+ℹ elapsedMs=63; watchdogMs=1000
+✔ the correction chain has a separate deadline even when attempt limits are larger (51.50602ms)
+ℹ elapsedMs=50; watchdogMs=1000
+✔ external cancellation interrupts an unresponsive synthesizer without starting fallback (17.812286ms)
+ℹ elapsedMs=16; watchdogMs=1000
+✔ late provider rejection after a deadline is handled and cancellation listeners are removed (52.628458ms)
+ℹ elapsedMs=36; watchdogMs=1000
+✔ a lower existing timeout remains effective and successful synthesis keeps its envelope (33.07874ms)
+ℹ elapsedMs=5; watchdogMs=1000
+✔ MCP returns nonempty content and its existing structured report after synthesis timeout (37.897552ms)
+ℹ elapsedMs=36; watchdogMs=1000
+✔ CLI --json exits with worker reports after a mocked synthesis timeout (233.460892ms)
+ℹ CLI exitAfterMs=233
+✔ FAILS_ON_OLD 986: gaps fallback filters mixed sources while retaining full structured reports (9.317217ms)
+ℹ elapsedMs=7; watchdogMs=1000
+✔ FAILS_ON_OLD 986: critique fallback filters mixed sources while retaining full structured reports (36.596799ms)
+ℹ elapsedMs=35; watchdogMs=1000
+✔ FAILS_ON_OLD 986: gaps fallback filters entirely unavailable sources while retaining full structured reports (4.357107ms)
+ℹ elapsedMs=3; watchdogMs=1000
+✔ 1331: file synthesis fallback keeps a separate file citation after a URL with parentheses (58.168376ms)
+✔ 1331: file synthesis fallback does not verify a file citation embedded in a URL with parentheses (7.917211ms)
+✔ 1331: file synthesis fallback keeps a separate file citation after a backtick-quoted URL (10.38337ms)
+✔ 1331: file synthesis fallback keeps a separate file citation after an angle-bracketed URL (8.824328ms)
+✔ 1307: files synthesis failure keeps a checked citation (13.84806ms)
+ℹ elapsedMs=9; watchdogMs=1000
+✔ 1307: files synthesis failure reports no checked citations (7.485017ms)
+ℹ elapsedMs=6; watchdogMs=1000
+✔ FAILS_ON_OLD 1307: files fallback does not match a path by suffix (8.518811ms)
+ℹ elapsedMs=6; watchdogMs=1000
+✔ FAILS_ON_OLD 1307: files fallback does not match a path after collapsing unshown segments (11.229181ms)
+ℹ elapsedMs=9; watchdogMs=1000
+✔ FAILS_ON_OLD 1307: files fallback checks the end of a spaced line range (7.253529ms)
+ℹ elapsedMs=6; watchdogMs=1000
+✔ FAILS_ON_OLD 1307: files fallback accepts a displayed file without an extension (6.683137ms)
+ℹ elapsedMs=5; watchdogMs=1000
+✔ FAILS_ON_OLD 1307: files fallback checks findings individually in a partial report (5.164137ms)
+ℹ elapsedMs=4; watchdogMs=1000
+✔ FAILS_ON_OLD 1307: files fallback omits unavailable reports even when the call succeeded (6.438144ms)
+ℹ elapsedMs=5; watchdogMs=1000
+✔ FAILS_ON_OLD 1307 review: a real part suffix does not authorize a different file name (11.360754ms)
+ℹ elapsedMs=3; watchdogMs=1000
+✔ FAILS_ON_OLD 1307 review: a follow-up can cite across adjacent file fragments (12.450721ms)
+ℹ elapsedMs=6; watchdogMs=1000
+✔ FAILS_ON_OLD 1307 review: unchecked inline Makefile references do not leak into findings (9.723296ms)
+ℹ elapsedMs=8; watchdogMs=1000
+✔ FAILS_ON_OLD 1307 review: a comma inside a quoted file reference cannot authorize its suffix (5.06081ms)
+ℹ elapsedMs=4; watchdogMs=1000
+✔ FAILS_ON_OLD 1307 review: a trailing URL verification mark preserves the file citation (7.567296ms)
+ℹ elapsedMs=6; watchdogMs=1000
+✔ 1331 review: file fallback keeps the file citation after a double-quoted URL (5.556546ms)
+ℹ elapsedMs=4; watchdogMs=1000
+✔ 1331 review: file fallback keeps the full URL from a finding body (6.088276ms)
+ℹ elapsedMs=5; watchdogMs=1000
+✔ 1331 review: file fallback keeps the file citation after a single-quoted URL (5.836608ms)
+ℹ elapsedMs=4; watchdogMs=1000
+✔ 1331 review: file fallback reads a backtick-quoted URL in the body (6.17771ms)
+ℹ elapsedMs=5; watchdogMs=1000
+✔ 1331 review: file fallback reads an angle-bracketed URL in the body (5.113993ms)
+ℹ elapsedMs=4; watchdogMs=1000
+✔ 1331 review: file fallback handles a comma after a URL with parentheses (13.258769ms)
+ℹ elapsedMs=12; watchdogMs=1000
+✔ 1336 URL table: double quotes with an apostrophe (5.11175ms)
+ℹ elapsedMs=4; watchdogMs=1000
+✔ 1336 URL table: double quotes (6.715609ms)
+ℹ elapsedMs=5; watchdogMs=1000
+✔ 1336 URL table: single quotes (7.036899ms)
+ℹ elapsedMs=6; watchdogMs=1000
+✔ 1336 URL table: typographic quotes (7.691255ms)
+ℹ elapsedMs=6; watchdogMs=1000
+✔ 1336 URL table: no quotes (5.182825ms)
+ℹ elapsedMs=4; watchdogMs=1000
+✔ 1336 URL table: inline URL with details (8.019674ms)
+ℹ elapsedMs=6; watchdogMs=1000
+✔ 1336 URL table: file-like suffixes inside one URL (6.912949ms)
+ℹ elapsedMs=5; watchdogMs=1000
+✔ 1336 URL table: typographic quotes with an apostrophe and no space (7.824074ms)
+ℹ elapsedMs=6; watchdogMs=1000
+✔ 1336 URL table: parenthesized URL with an apostrophe followed by a file citation (4.329859ms)
+ℹ elapsedMs=3; watchdogMs=1000
+✔ 1336 URL table: quoted parenthesized URL with an apostrophe followed by a file citation (14.329806ms)
+ℹ elapsedMs=13; watchdogMs=1000
+✔ 1336 URL table: unquoted URL with an apostrophe and file-like suffixes (5.783606ms)
+ℹ elapsedMs=4; watchdogMs=1000
+✔ 1336 URL table: inline double quotes outside the URL (9.126915ms)
+ℹ elapsedMs=8; watchdogMs=1000
+✔ 1336 URL table: inline typographic quotes and parentheses outside the URL (4.81637ms)
+ℹ elapsedMs=4; watchdogMs=1000
+✔ 1336: keeps the file citation after a parenthesized URL (5.299074ms)
+ℹ elapsedMs=4; watchdogMs=1000
+✔ 1336: does not verify comma suffixes within a URL (4.578787ms)
+ℹ elapsedMs=4; watchdogMs=1000
+✔ 1336: keeps the file citation after a quoted URL (8.232885ms)
+ℹ elapsedMs=7; watchdogMs=1000
+✔ 1317 URL: does not verify the comma suffix of a URL (4.265015ms)
+ℹ elapsedMs=3; watchdogMs=1000
+✔ 1317 URL: keeps the real file citation after a URL with a fake citation in it (4.021603ms)
+ℹ elapsedMs=3; watchdogMs=1000
+✔ 1317 filename: preserves a displayed quoted comma filename (6.670715ms)
+ℹ elapsedMs=2; watchdogMs=1000
+✔ 1317 filename: does not verify the suffix of an unshown comma filename (5.235156ms)
+ℹ elapsedMs=4; watchdogMs=1000
+✔ 1307: files format failure checks references against each worker’s displayed slice (7.921805ms)
+ℹ elapsedMs=6; watchdogMs=1000
+✔ version-consistency-1422: manifests match and CHANGELOG.md lists the release (2.194995ms)
+✔ version-consistency-1422: rejects mismatched manifest fixtures (3.811223ms)
+✔ version-consistency-1422: npm pack includes the CLI and MCP entrypoints (907.736229ms)
+✔ FAILS_ON_OLD: native fetch retains all checked public DNS addresses without resolving again (52.924892ms)
+✔ only an actual HTTP 200 with the worker quote grants VERIFIED=yes (19.164976ms)
+✔ HTTP failures, non-200 success and absent quotes remain unverified with reasons (18.772305ms)
+✔ network failure and timeout are no_fetch; cancellation propagates (13.134411ms)
+✔ a quote from another finding and forged serialized fetch metadata cannot verify a source (7.019925ms)
+✔ both worker rounds are fetched before synthesis, including direct answer URLs (35.048935ms)
+✔ FAILS_ON_OLD: a worker claiming VERIFIED without fetch stays unverified (10.157454ms)
+ℹ tests 345
+ℹ suites 0
+ℹ pass 341
+ℹ fail 4
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 36482.213079
+
+✖ failing tests:
+
+test at test/files-fallback.test.mjs:84:1
+✖ files fallback: all providers fail once with raw reasons (1957.982465ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /files mode: all offline providers failed/. Input:
+  
+  '· collecting files from /home/painsearchdev/agent-hq/workspaces/nika/1761/.scratch/fallback-Y2RgZM/server.mjs\n' +
+    '· 1 files → 1 shards, 1 parallel workers\n' +
+    '· files provider attempt: round 1 worker 1: claude-cli\n' +
+    '· round 1 worker 1: claude-cli failed, trying next offline provider\n' +
+    '· files provider attempt: round 1 worker 1: codex-cli\n' +
+    '· round 1 worker 1: codex-cli failed, trying next offline provider\n' +
+    '· files provider attempt: round 1 worker 1: gemini-cli\n' +
+    '· round 1 worker 1: gemini-cli failed, trying next offline provider\n' +
+    '· round 1 worker 1/1 failed (1/1)\n' +
+    'swarm-search: No answer — workers failed: 1/1\n' +
+    'All 1 workers returned nothing.\n' +
+    '- worker 1 (gemini-cli): claude-cli: auth_error; codex-cli: rate_limit (HTTP 429); gemini-cli: auth\n' +
+    '\n' +
+    '## Source outcomes\n' +
+    'found=0, empty=0, failed=3 (auth_error=1, rate_limit=1, auth=1)\n' +
+    'Answer is incomplete: source failures do not mean an empty result.\n' +
+    '- Worker 1 (claude-cli:haiku): auth_error\n' +
+    '- Worker 1 (codex-cli:gpt-6-luna): rate_limit (HTTP 429)\n' +
+    '- Worker 1 (gemini-cli:gemini-3.5-flash-lite): auth\n'
+  
+      at Object.<anonymous> (file:///home/painsearchdev/agent-hq/workspaces/nika/1761/test/files-fallback.test.mjs:91:12)
+      at expectedException (node:assert:578:17)
+      at expectsError (node:assert:703:21)
+      at strict.rejects (node:assert:769:3)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async TestContext.<anonymous> (file:///home/painsearchdev/agent-hq/workspaces/nika/1761/test/files-fallback.test.mjs:90:3)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '· collecting files from /home/painsearchdev/agent-hq/workspaces/nika/1761/.scratch/fallback-Y2RgZM/server.mjs\n· 1 files → 1 shards, 1 parallel workers\n· files provider attempt: round 1 worker 1: claude-cli\n· round 1 worker 1: claude-cli failed, trying next offline provider\n· files provider attempt: round 1 worker 1: codex-cli\n· round 1 worker 1: codex-cli failed, trying next offline provider\n· files provider attempt: round 1 worker 1: gemini-cli\n· round 1 worker 1: gemini-cli failed, trying next offline provider\n· round 1 worker 1/1 failed (1/1)\nswarm-search: No answer — workers failed: 1/1\nAll 1 workers returned nothing.\n- worker 1 (gemini-cli): claude-cli: auth_error; codex-cli: rate_limit (HTTP 429); gemini-cli: auth\n\n## Source outcomes\nfound=0, empty=0, failed=3 (auth_error=1, rate_limit=1, auth=1)\nAnswer is incomplete: source failures do not mean an empty result.\n- Worker 1 (claude-cli:haiku): auth_error\n- Worker 1 (codex-cli:gpt-6-luna): rate_limit (HTTP 429)\n- Worker 1 (gemini-cli:gemini-3.5-flash-lite): auth\n',
+    expected: /files mode: all offline providers failed/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at test/files-fallback.test.mjs:100:1
+✖ MCP provider stays optional; remote fallback excludes disk access (388.14691ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /Login required\n/. Input:
+  
+  '· files mode: skipping agy-cli (web access cannot be disabled)\n' +
+    '· files mode: provider claude-cli chosen (skipped agy-cli: web access cannot be disabled)\n' +
+    '· collecting files from /home/painsearchdev/agent-hq/workspaces/nika/1761/.scratch/fallback-11hJw2/server.mjs\n' +
+    '· 1 files → 1 shards, 1 parallel workers\n' +
+    '· files provider attempt: round 1 worker 1: claude-cli\n' +
+    '· round 1 worker 1: claude-cli failed, trying next offline provider\n' +
+    '· round 1 worker 1/1 failed (1/1)\n' +
+    'file:///home/painsearchdev/agent-hq/workspaces/nika/1761/src/swarm.mjs:1175\n' +
+    '    throw Object.assign(new Error(`${noAnswerLine(failed1.length, round1.length, russian)}\\n` +\n' +
+    '                        ^\n' +
+    '\n' +
+    'Error: No answer — workers failed: 1/1\n' +
+    'All 1 workers returned nothing.\n' +
+    '- worker 1 (claude-cli): claude-cli: auth_error\n' +
+    '\n' +
+    '## Source outcomes\n' +
+    'found=0, empty=0, failed=1 (auth_error=1)\n' +
+    'Answer is incomplete: source failures do not mean an empty result.\n' +
+    '- Worker 1 (claude-cli:haiku): auth_error\n' +
+    '    at swarmSearch (file:///home/painsearchdev/agent-hq/workspaces/nika/1761/src/swarm.mjs:1175:25)\n' +
+    '    at async callTool (file:///home/painsearchdev/agent-hq/workspaces/nika/1761/src/mcp.mjs:104:34)\n' +
+    '    at async file:///home/painsearchdev/agent-hq/workspaces/nika/1761/[eval1]:2:16 {\n' +
+    "  status: 'partial',\n" +
+    '  workers: [\n' +
+    '    {\n' +
+    '      id: 1,\n' +
+    "      label: 'shard 1: server.mjs',\n" +
+    "      provider: 'claude-cli',\n" +
+    "      model: 'haiku',\n" +
+    '      ok: false,\n' +
+    "      text: '',\n" +
+    "      error: 'files mode: all offline providers failed; check installation, login or quota.\\n' +\n" +
+    "        'Sandboxed CLI workers cannot use the network or saved logins. For online inference, configure an API provider (CLI: --provider anthropic, openai or google; MCP: provider).\\n' +\n" +
+    "        '- claude-cli: files sandbox for claude exited with code 1\\n' +\n" +
+    "        'Login required\\n',\n" +
+    "      sourceResult: { status: 'auth_error' },\n" +
+    '      sourceAttempts: [\n' +
+    '        {\n' +
+    "          stage: 'round 1 worker 1',\n" +
+    "          provider: 'claude-cli',\n" +
+    "          model: 'haiku',\n" +
+    '          ok: false,\n' +
+    "          error: 'files sandbox for claude exited with code 1',\n" +
+    "          stderr: 'Login required\\n',\n" +
+    '          status: undefined,\n' +
+    "          sourceResult: { status: 'auth_error' }\n" +
+    '        }\n' +
+    '      ],\n' +
+    '      usage: undefined,\n' +
+    '      source_url: null,\n' +
+    "      fetched_at: '2026-12-14T19:10:49.054Z',\n" +
+    "      status: 'unavailable',\n" +
+    '      facts: [],\n' +
+    "      sourceResults: [ { source_url: null, status: 'auth_error' } ]\n" +
+    '    }\n' +
+    '  ],\n' +
+    '  sourceSummary: {\n' +
+    '    total: 1,\n' +
+    '    found: 0,\n' +
+    '    empty: 0,\n' +
+    '    failed: 1,\n' +
+    '    reasons: { auth_error: 1 }\n' +
+    '  }\n' +
+    '}\n' +
+    '\n' +
+    'Node.js v24.22.1\n'
+  
+      at Object.<anonymous> (file:///home/painsearchdev/agent-hq/workspaces/nika/1761/test/files-fallback.test.mjs:108:12)
+      at expectedException (node:assert:578:17)
+      at expectsError (node:assert:703:21)
+      at strict.rejects (node:assert:769:3)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async TestContext.<anonymous> (file:///home/painsearchdev/agent-hq/workspaces/nika/1761/test/files-fallback.test.mjs:105:3)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: "· files mode: skipping agy-cli (web access cannot be disabled)\n· files mode: provider claude-cli chosen (skipped agy-cli: web access cannot be disabled)\n· collecting files from /home/painsearchdev/agent-hq/workspaces/nika/1761/.scratch/fallback-11hJw2/server.mjs\n· 1 files → 1 shards, 1 parallel workers\n· files provider attempt: round 1 worker 1: claude-cli\n· round 1 worker 1: claude-cli failed, trying next offline provider\n· round 1 worker 1/1 failed (1/1)\nfile:///home/painsearchdev/agent-hq/workspaces/nika/1761/src/swarm.mjs:1175\n    throw Object.assign(new Error(`${noAnswerLine(failed1.length, round1.length, russian)}\\n` +\n                        ^\n\nError: No answer — workers failed: 1/1\nAll 1 workers returned nothing.\n- worker 1 (claude-cli): claude-cli: auth_error\n\n## Source outcomes\nfound=0, empty=0, failed=1 (auth_error=1)\nAnswer is incomplete: source failures do not mean an empty result.\n- Worker 1 (claude-cli:haiku): auth_error\n    at swarmSearch (file:///home/painsearchdev/agent-hq/workspaces/nika/1761/src/swarm.mjs:1175:25)\n    at async callTool (file:///home/painsearchdev/agent-hq/workspaces/nika/1761/src/mcp.mjs:104:34)\n    at async file:///home/painsearchdev/agent-hq/workspaces/nika/1761/[eval1]:2:16 {\n  status: 'partial',\n  workers: [\n    {\n      id: 1,\n      label: 'shard 1: server.mjs',\n      provider: 'claude-cli',\n      model: 'haiku',\n      ok: false,\n      text: '',\n      error: 'files mode: all offline providers failed; check installation, login or quota.\\n' +\n        'Sandboxed CLI workers cannot use the network or saved logins. For online inference, configure an API provider (CLI: --provider anthropic, openai or google; MCP: provider).\\n' +\n        '- claude-cli: files sandbox for claude exited with code 1\\n' +\n        'Login required\\n',\n      sourceResult: { status: 'auth_error' },\n      sourceAttempts: [\n        {\n          stage: 'round 1 worker 1',\n          provider: 'claude-cli',\n          model: 'haiku',\n          ok: false,\n          error: 'files sandbox for claude exited with code 1',\n          stderr: 'Login required\\n',\n          status: undefined,\n          sourceResult: { status: 'auth_error' }\n        }\n      ],\n      usage: undefined,\n      source_url: null,\n      fetched_at: '2026-12-14T19:10:49.054Z',\n      status: 'unavailable',\n      facts: [],\n      sourceResults: [ { source_url: null, status: 'auth_error' } ]\n    }\n  ],\n  sourceSummary: {\n    total: 1,\n    found: 0,\n    empty: 0,\n    failed: 1,\n    reasons: { auth_error: 1 }\n  }\n}\n\nNode.js v24.22.1\n",
+    expected: /Login required\n/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at test/output-streams-1537.test.mjs:61:1
+✖ CLI exits nonzero with no stdout when the workers are interrupted (315.565563ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /fake worker exited with code 1/. Input:
+  
+  '· collecting files from test/fixtures/plugin-compat-711.json\n' +
+    '· 1 files → 1 shards, 1 parallel workers\n' +
+    '· files provider attempt: round 1 worker 1: claude-cli\n' +
+    '· round 1 worker 1: claude-cli failed, trying next offline provider\n' +
+    '· files provider attempt: round 1 worker 1: openai\n' +
+    '· round 1 worker 1: openai failed, trying next offline provider\n' +
+    '· round 1 worker 1/1 failed (1/1)\n' +
+    'swarm-search: No answer — workers failed: 1/1\n' +
+    'All 1 workers returned nothing.\n' +
+    '- worker 1 (openai): claude-cli: unknown_error; openai: unknown_error\n' +
+    '\n' +
+    '## Source outcomes\n' +
+    'found=0, empty=0, failed=2 (unknown_error=2)\n' +
+    'Answer is incomplete: source failures do not mean an empty result.\n' +
+    '- Worker 1 (claude-cli:compat-worker-711): unknown_error\n' +
+    '- Worker 1 (openai:gpt-6-luna): unknown_error\n'
+  
+      at Object.<anonymous> (file:///home/painsearchdev/agent-hq/workspaces/nika/1761/test/output-streams-1537.test.mjs:67:12)
+      at expectedException (node:assert:578:17)
+      at expectsError (node:assert:703:21)
+      at strict.rejects (node:assert:769:3)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async TestContext.<anonymous> (file:///home/painsearchdev/agent-hq/workspaces/nika/1761/test/output-streams-1537.test.mjs:62:3)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '· collecting files from test/fixtures/plugin-compat-711.json\n· 1 files → 1 shards, 1 parallel workers\n· files provider attempt: round 1 worker 1: claude-cli\n· round 1 worker 1: claude-cli failed, trying next offline provider\n· files provider attempt: round 1 worker 1: openai\n· round 1 worker 1: openai failed, trying next offline provider\n· round 1 worker 1/1 failed (1/1)\nswarm-search: No answer — workers failed: 1/1\nAll 1 workers returned nothing.\n- worker 1 (openai): claude-cli: unknown_error; openai: unknown_error\n\n## Source outcomes\nfound=0, empty=0, failed=2 (unknown_error=2)\nAnswer is incomplete: source failures do not mean an empty result.\n- Worker 1 (claude-cli:compat-worker-711): unknown_error\n- Worker 1 (openai:gpt-6-luna): unknown_error\n',
+    expected: /fake worker exited with code 1/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at test/output-streams-1537.test.mjs:72:1
+✖ MCP stdout has only replies after a worker interruption and the session can continue (393.907809ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /fake worker exited with code 1/. Input:
+  
+  'swarm_search failed: No answer — workers failed: 1/1\n' +
+    'All 1 workers returned nothing.\n' +
+    '- worker 1 (openai): claude-cli: unknown_error; openai: unknown_error\n' +
+    '\n' +
+    '## Source outcomes\n' +
+    'found=0, empty=0, failed=2 (unknown_error=2)\n' +
+    'Answer is incomplete: source failures do not mean an empty result.\n' +
+    '- Worker 1 (claude-cli:compat-worker-711): unknown_error\n' +
+    '- Worker 1 (openai:gpt-6-luna): unknown_error'
+  
+      at TestContext.<anonymous> (file:///home/painsearchdev/agent-hq/workspaces/nika/1761/test/output-streams-1537.test.mjs:105:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'swarm_search failed: No answer — workers failed: 1/1\nAll 1 workers returned nothing.\n- worker 1 (openai): claude-cli: unknown_error; openai: unknown_error\n\n## Source outcomes\nfound=0, empty=0, failed=2 (unknown_error=2)\nAnswer is incomplete: source failures do not mean an empty result.\n- Worker 1 (claude-cli:compat-worker-711): unknown_error\n- Worker 1 (openai:gpt-6-luna): unknown_error',
+    expected: /fake worker exited with code 1/,
+    operator: 'match',
+    diff: 'simple'
+  }
+exit_code: 1
+finished: 2026-12-14T19:11:13Z
+
+===== RUN 2: affected tests on clean origin/main @ a15a39e4f83b8b2b08ef5e9031bec6abf2b6e11f =====
+started: 2026-12-14T19:11:26Z
+✔ files CLI fallback: worker (1460.312096ms)
+✔ files CLI fallback: missing binary (1520.757977ms)
+✔ files CLI fallback: audit (1128.241205ms)
+✔ files CLI fallback: synthesis (885.929978ms)
+✔ files fallback: all providers fail once with raw reasons (2281.946086ms)
+✔ MCP provider stays optional; remote fallback excludes disk access (425.684365ms)
+✔ CLI stdout keeps the default Markdown and the existing one-object JSON format (973.684369ms)
+✔ CLI exits nonzero with no stdout when the workers are interrupted (491.041013ms)
+✔ MCP stdout has only replies after a worker interruption and the session can continue (482.234281ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 9
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 10660.958759
+exit_code: 0
+finished: 2026-12-14T19:11:37Z
+
+===== RUN 3: updated 1761 regression test on clean origin/main (test file copied unchanged) @ a15a39e4f83b8b2b08ef5e9031bec6abf2b6e11f =====
+started: 2026-12-14T19:13:28Z
+✖ six workers fall through timeout and unknown_error to claude-cli (23.01833ms)
+✖ without claude-cli all workers fail quickly with a reason per engine (11.31674ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 0
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 311.518994
+
+✖ failing tests:
+
+test at test/swarm-all-workers-fail-1761.test.mjs:14:1
+✖ six workers fall through timeout and unknown_error to claude-cli (23.01833ms)
+  Error: No answer — workers failed: 6/6
+  All 6 workers returned nothing.
+  - worker 1 (agy-cli): unknown_error
+  - worker 2 (agy-cli): unknown_error
+  - worker 3 (agy-cli): unknown_error
+  - worker 4 (agy-cli): unknown_error
+  - worker 5 (arcodex-cli): timeout
+  - worker 6 (arcodex-cli): timeout
+  
+  ## Source outcomes
+  found=0, empty=0, failed=10 (timeout=6, unknown_error=4)
+  Answer is incomplete: source failures do not mean an empty result.
+  - Worker 1 (arcodex-cli): timeout
+  - Worker 1 (agy-cli:gemini-3.8-flash-low): unknown_error
+  - Worker 2 (arcodex-cli): timeout
+  - Worker 2 (agy-cli:gemini-3.8-flash-low): unknown_error
+  - Worker 3 (arcodex-cli): timeout
+  - Worker 3 (agy-cli:gemini-3.8-flash-low): unknown_error
+  - Worker 4 (arcodex-cli): timeout
+  - Worker 4 (agy-cli:gemini-3.8-flash-low): unknown_error
+  - Worker 5 (arcodex-cli): timeout
+  - Worker 6 (arcodex-cli): timeout
+      at swarmSearch (file:///tmp/1761-origin-main.3IBRuB/src/swarm.mjs:1169:25)
+      at async TestContext.<anonymous> (file:///tmp/1761-origin-main.3IBRuB/test/swarm-all-workers-fail-1761.test.mjs:26:32)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    status: 'partial',
+    workers: [ { id: 1, label: 'Fixture angle 1', provider: 'agy-cli', model: 'gemini-3.8-flash-low', ok: false, text: '', error: 'unknown_error', sourceResult: [Object], sourceAttempts: [Array], usage: undefined, source_url: null, fetched_at: '2026-12-14T19:13:28.465Z', status: 'unavailable', facts: [], sourceResults: [Array] }, { id: 2, label: 'Fixture angle 2', provider: 'agy-cli', model: 'gemini-3.8-flash-low', ok: false, text: '', error: 'unknown_error', sourceResult: [Object], sourceAttempts: [Array], usage: undefined, source_url: null, fetched_at: '2026-12-14T19:13:28.465Z', status: 'unavailable', facts: [], sourceResults: [Array] }, { id: 3, label: 'Fixture angle 3', provider: 'agy-cli', model: 'gemini-3.8-flash-low', ok: false, text: '', error: 'unknown_error', sourceResult: [Object], sourceAttempts: [Array], usage: undefined, source_url: null, fetched_at: '2026-12-14T19:13:28.465Z', status: 'unavailable', facts: [], sourceResults: [Array] }, { id: 4, label: 'Fixture angle 4', provider: 'agy-cli', model: 'gemini-3.8-flash-low', ok: false, text: '', error: 'unknown_error', sourceResult: [Object], sourceAttempts: [Array], usage: undefined, source_url: null, fetched_at: '2026-12-14T19:13:28.465Z', status: 'unavailable', facts: [], sourceResults: [Array] }, { id: 5, label: 'Fixture angle 5', provider: 'arcodex-cli', model: '', ok: false, text: '', error: 'timeout', sourceResult: [Object], sourceAttempts: [Array], usage: undefined, source_url: null, fetched_at: '2026-12-14T19:13:28.465Z', status: 'unavailable', facts: [], sourceResults: [Array] }, { id: 6, label: 'Fixture angle 6', provider: 'arcodex-cli', model: '', ok: false, text: '', error: 'timeout', sourceResult: [Object], sourceAttempts: [Array], usage: undefined, source_url: null, fetched_at: '2026-12-14T19:13:28.465Z', status: 'unavailable', facts: [], sourceResults: [Array] } ],
+    sourceSummary: { total: 10, found: 0, empty: 0, failed: 10, reasons: { timeout: 6, unknown_error: 4 } }
+  }
+
+test at test/swarm-all-workers-fail-1761.test.mjs:39:1
+✖ without claude-cli all workers fail quickly with a reason per engine (11.31674ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /arcodex-cli: timeout/. Input:
+  
+  '- worker 1 (agy-cli): unknown_error'
+  
+      at Object.<anonymous> (file:///tmp/1761-origin-main.3IBRuB/test/swarm-all-workers-fail-1761.test.mjs:52:16)
+      at expectedException (node:assert:578:17)
+      at expectsError (node:assert:703:21)
+      at strict.rejects (node:assert:769:3)
+      at async TestContext.<anonymous> (file:///tmp/1761-origin-main.3IBRuB/test/swarm-all-workers-fail-1761.test.mjs:45:3)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '- worker 1 (agy-cli): unknown_error',
+    expected: /arcodex-cli: timeout/,
+    operator: 'match',
+    diff: 'simple'
+  }
+exit_code: 1
+finished: 2026-12-14T19:13:28Z
+
