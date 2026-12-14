@@ -985,7 +985,10 @@ export async function swarmSearch(opts) {
       const missingLogin = outcome.status === 'auth_error';
       const budgetExhausted = outcome.http_status === 402;
       const opaqueAgyExit = id === 'agy-cli' && outcome.status === 'unknown_error' && /^agy exited with code 1\b/.test(error?.message);
-      if (callSignal?.aborted || (error && !cached && !opaqueAgyExit && !(usingModelFallbacks && modelUnavailable) && !isRetryable(error, outcome))) {
+      const engineChainFailover = automatic && worker && mode === 'web' &&
+        ['timeout', 'network_error', 'auth', 'auth_error', 'unknown_error'].includes(outcome.status);
+      if (callSignal?.aborted || (error && !cached && !opaqueAgyExit && !engineChainFailover &&
+        !(usingModelFallbacks && modelUnavailable) && !isRetryable(error, outcome))) {
         throw Object.assign(error, { sourceAttempts });
       }
       if (missingLogin || budgetExhausted) webDown.set(id, outcome);
@@ -997,7 +1000,7 @@ export async function swarmSearch(opts) {
         (outcome.http_status === 429 || /quota|resource_exhausted|failed to start|exited with code 127|\b429\b/i.test(details))) {
         webDown.set(id, outcome);
       }
-      if (index + 1 === queue.length || (!cached && !await takeRetry(error, outcome, callSignal))) {
+      if (index + 1 === queue.length || (!cached && !engineChainFailover && !await takeRetry(error, outcome, callSignal))) {
         if (res) return res;
         throw Object.assign(error, { sourceAttempts });
       }
@@ -1165,7 +1168,10 @@ export async function swarmSearch(opts) {
   const useful1 = round1.filter(isUseful);
   const failed1 = round1.filter((r) => !r.ok);
   if (!useful1.length && !round1.some(r => r.ok && (r.status === 'unavailable' || r.sourceResult.status === 'ok_empty'))) {
-    const errors = failed1.map((r) => `- worker ${r.id} (${r.provider}): ${r.error}`).join('\n');
+    const errors = failed1.map((r) => {
+      const attempts = r.sourceAttempts?.map((a) => `${a.provider}: ${sourceOutcomeReason(a.sourceResult)}`).join('; ');
+      return `- worker ${r.id} (${r.provider}): ${attempts || r.error}`;
+    }).join('\n');
     throw Object.assign(new Error(`${noAnswerLine(failed1.length, round1.length, russian)}\n` +
       `All ${round1.length} workers returned nothing.${errors ? `\n${errors}` : ''}` + sourceOutcomesNote(round1, russian)),
     { status: 'partial', workers: round1, sourceSummary: summarizeSources(round1) });
