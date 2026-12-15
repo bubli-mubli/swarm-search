@@ -1,0 +1,216 @@
+=== STEP 0: files-mode context points ===
+src/swarm.mjs:36 DEFAULTS.filesResults (default 8)
+src/swarm.mjs:1144 files mode ranking/cap before sharding
+src/swarm.mjs:1160 buildShards call
+src/swarm.mjs:1166-1173 shards -> worker jobs
+src/swarm.mjs:1457 filesContext in report
+src/corpus.mjs:120 buildShards
+src/corpus.mjs:202 rankFiles
+
+Allowed edits: src/corpus.mjs, src/swarm.mjs, test/files-context-1777.test.mjs,
+docs/1777-repro.txt, docs/1777-measure.md
+Target tests: node --test test/files-context-1777.test.mjs test/synthesis-coverage-1684.test.mjs
+Adjacent check: node --test test/files-mode-regression.test.mjs
+Closing threshold: branch shard context <= 80% of origin/main and no relevant-file loss.
+
+=== date ===
+Tue Dec 15 00:52:13 UTC 2026
+
+=== git status --short --branch ===
+## hq/nika/1777...origin/main [ahead 2]
+?? docs/1777-repro.txt
+
+=== git diff origin/main...HEAD --stat -- src/corpus.mjs ===
+ src/corpus.mjs | Bin 10045 -> 10937 bytes
+ 1 file changed, 0 insertions(+), 0 deletions(-)
+
+=== grep -c -P "\x00" src/corpus.mjs ===
+0
+grep_exit=1
+
+=== file src/corpus.mjs ===
+src/corpus.mjs: data
+
+=== git diff --numstat origin/main...HEAD -- src/corpus.mjs ===
+-	-	src/corpus.mjs
+
+=== git diff --text origin/main...HEAD -- src/corpus.mjs ===
+diff --git a/src/corpus.mjs b/src/corpus.mjs
+index 44c8cb4..7f7fb37 100644
+--- a/src/corpus.mjs
++++ b/src/corpus.mjs
+@@ -119,19 +119,46 @@ export async function readNumbered(file) {
+ // Режет корпус на куски не больше maxChars, файл не дробится без необходимости.
+ export async function buildShards(files, { maxChars = 60_000 } = {}) {
+   const shards = [];
+-  let current = { files: [], text: '', chars: 0 };
++  const seen = new Map();
++  let current = { files: [], parts: [], chars: 0 };
+   const flush = () => {
+-    if (current.files.length) shards.push(current);
+-    current = { files: [], text: '', chars: 0 };
++    if (!current.files.length) return;
++    let text = '';
++    let chars = 0;
++    let deduped = 0;
++    for (const { doc, block, lines } of current.parts) {
++      const canonical = seen.get(doc.text);
++      if (canonical) {
++        const reference = `===== FILE: ${doc.rel} =====\n1| [same content as ${canonical.rel}:1-${canonical.lines}]\n\n`;
++        text += reference;
++        chars += reference.length;
++        deduped += 1;
++        continue;
++      }
++      seen.set(doc.text, { rel: doc.rel, lines });
++      text += block;
++      chars += block.length;
++    }
++    shards.push({ files: current.files, text, chars, deduped });
++    current = { files: [], parts: [], chars: 0 };
++  };
++
++  const append = (doc, block, lines) => {
++    if (current.chars + block.length > maxChars) flush();
++    current.files.push(doc.rel);
++    current.chars += block.length;
++    current.parts.push({ doc, block, lines });
+   };
+ 
+   for (const file of files) {
+     const doc = await readNumbered(file);
+     if (!doc) continue;
++    const lineCount = Math.max(1, doc.text.split('\n').length);
+     const block = `===== FILE: ${doc.rel} =====\n${doc.text}\n\n`;
+     if (block.length > maxChars) {
+       // Слишком большой файл — делим по строкам на несколько кусков.
+       flush();
++      seen.set(doc.text, { rel: doc.rel, lines: lineCount });
+       const lines = doc.text.split('\n');
+       let part = [];
+       let partLen = 0;
+@@ -151,10 +178,7 @@ export async function buildShards(files, { maxChars = 60_000 } = {}) {
+       }
+       continue;
+     }
+-    if (current.chars + block.length > maxChars) flush();
+-    current.files.push(doc.rel);
+-    current.text += block;
+-    current.chars += block.length;
++    append(doc, block, lineCount);
+   }
+   flush();
+   return shards;
+@@ -175,7 +199,7 @@ export function tokenize(text) {
+ 
+ // Ранжирует файлы по вопросу (BM25) до шардинга: сначала названные в вопросе, потом по score.
+ // maxChars — бюджет корпуса: файлы ниже по рейтингу, которые не влезли, отбрасываются (их число возвращается).
+-export async function rankFiles(files, query, { maxChars = Infinity } = {}) {
++export async function rankFiles(files, query, { maxChars = Infinity, maxFiles = Infinity } = {}) {
+   const terms = [...new Set(tokenize(query))];
+   const q = String(query).toLowerCase();
+   const docs = [];
+@@ -207,6 +231,7 @@ export async function rankFiles(files, query, { maxChars = Infinity } = {}) {
+   const kept = [];
+   let chars = 0;
+   for (const d of docs) {
++    if (kept.length >= maxFiles) break;
+     if (kept.length && !d.named && chars + d.file.size > maxChars) break;
+     kept.push(d.file);
+     chars += d.file.size;
+
+=== additional byte scan (STEP 1) ===
+current NUL count: 0
+origin/main NUL count: 1
+current file type: src/corpus.mjs: JavaScript source, Unicode text, UTF-8 text
+current source line 113:   if (raw == null || raw.includes('\u0000')) return null;
+
+=== git diff origin/main...HEAD -- src/corpus.mjs ===
+diff --git a/src/corpus.mjs b/src/corpus.mjs
+index 44c8cb4..7f7fb37 100644
+Binary files a/src/corpus.mjs and b/src/corpus.mjs differ
+
+=== git diff --text origin/main...HEAD -- src/corpus.mjs ===
+diff --git a/src/corpus.mjs b/src/corpus.mjs
+index 44c8cb4..7f7fb37 100644
+--- a/src/corpus.mjs
++++ b/src/corpus.mjs
+@@ -119,19 +119,46 @@ export async function readNumbered(file) {
+ // Режет корпус на куски не больше maxChars, файл не дробится без необходимости.
+ export async function buildShards(files, { maxChars = 60_000 } = {}) {
+   const shards = [];
+-  let current = { files: [], text: '', chars: 0 };
++  const seen = new Map();
++  let current = { files: [], parts: [], chars: 0 };
+   const flush = () => {
+-    if (current.files.length) shards.push(current);
+-    current = { files: [], text: '', chars: 0 };
++    if (!current.files.length) return;
++    let text = '';
++    let chars = 0;
++    let deduped = 0;
++    for (const { doc, block, lines } of current.parts) {
++      const canonical = seen.get(doc.text);
++      if (canonical) {
++        const reference = `===== FILE: ${doc.rel} =====\n1| [same content as ${canonical.rel}:1-${canonical.lines}]\n\n`;
++        text += reference;
++        chars += reference.length;
++        deduped += 1;
++        continue;
++      }
++      seen.set(doc.text, { rel: doc.rel, lines });
++      text += block;
++      chars += block.length;
++    }
++    shards.push({ files: current.files, text, chars, deduped });
++    current = { files: [], parts: [], chars: 0 };
++  };
++
++  const append = (doc, block, lines) => {
++    if (current.chars + block.length > maxChars) flush();
++    current.files.push(doc.rel);
++    current.chars += block.length;
++    current.parts.push({ doc, block, lines });
+   };
+ 
+   for (const file of files) {
+     const doc = await readNumbered(file);
+     if (!doc) continue;
++    const lineCount = Math.max(1, doc.text.split('\n').length);
+     const block = `===== FILE: ${doc.rel} =====\n${doc.text}\n\n`;
+     if (block.length > maxChars) {
+       // Слишком большой файл — делим по строкам на несколько кусков.
+       flush();
++      seen.set(doc.text, { rel: doc.rel, lines: lineCount });
+       const lines = doc.text.split('\n');
+       let part = [];
+       let partLen = 0;
+@@ -151,10 +178,7 @@ export async function buildShards(files, { maxChars = 60_000 } = {}) {
+       }
+       continue;
+     }
+-    if (current.chars + block.length > maxChars) flush();
+-    current.files.push(doc.rel);
+-    current.text += block;
+-    current.chars += block.length;
++    append(doc, block, lineCount);
+   }
+   flush();
+   return shards;
+@@ -175,7 +199,7 @@ export function tokenize(text) {
+ 
+ // Ранжирует файлы по вопросу (BM25) до шардинга: сначала названные в вопросе, потом по score.
+ // maxChars — бюджет корпуса: файлы ниже по рейтингу, которые не влезли, отбрасываются (их число возвращается).
+-export async function rankFiles(files, query, { maxChars = Infinity } = {}) {
++export async function rankFiles(files, query, { maxChars = Infinity, maxFiles = Infinity } = {}) {
+   const terms = [...new Set(tokenize(query))];
+   const q = String(query).toLowerCase();
+   const docs = [];
+@@ -207,6 +231,7 @@ export async function rankFiles(files, query, { maxChars = Infinity } = {}) {
+   const kept = [];
+   let chars = 0;
+   for (const d of docs) {
++    if (kept.length >= maxFiles) break;
+     if (kept.length && !d.named && chars + d.file.size > maxChars) break;
+     kept.push(d.file);
+     chars += d.file.size;

@@ -33,6 +33,7 @@ export const DEFAULTS = {
   // Ранжирование файлов: auto — только когда корпус больше rankChars, on — всегда, off — никогда.
   rank: process.env.SWARM_RANK || 'auto',
   rankChars: Number(process.env.SWARM_RANK_CHARS) || 480_000,
+  filesResults: Number(process.env.SWARM_FILES_RESULTS) || 8,
   // Пауза перед повтором после 429.
   retryBackoffMs: Number(process.env.SWARM_RETRY_BACKOFF_MS) || 1500,
   maxRetries: 4,
@@ -724,6 +725,15 @@ export function filterRetractions(text, othersText) {
 // Режим ранжирования из флага: on/true, off/false, иначе auto.
 const rankMode = (v) => (v === true || v === 'on' || v === 'true' ? 'on' : v === false || v === 'off' || v === 'false' ? 'off' : 'auto');
 
+function filesResultsLimit(opts) {
+  const supplied = opts.filesResults ?? opts.maxResults ?? opts.topN ?? DEFAULTS.filesResults;
+  const limit = Number(supplied);
+  if (typeof supplied === 'boolean' || !Number.isInteger(limit) || limit < 1 || limit > 100) {
+    throw new Error('files: topN must be an integer from 1 to 100');
+  }
+  return limit;
+}
+
 /**
  * Основной вход. Возвращает { markdown, report } где report — структурированные данные прогона.
  * opts: { query, mode, paths, workers, provider, model, synthProvider, synthModel, angles, language,
@@ -1121,18 +1131,25 @@ export async function swarmSearch(opts) {
   let plannedBy = fixedWorkers ? 'fixed' : 'auto';
   let shards, followupCap;
   let ranking = null;
+  let filesContext = null;
   if (mode === 'files') {
     if (!paths.length) throw new Error('mode=files requires paths');
     progress(`collecting files from ${paths.join(', ')}`);
     let files = await collectFiles(paths, { roots: opts.filesRoots });
+    const totalFiles = files.length;
+    const limit = filesResultsLimit(opts);
     // Ранжирование до шардинга: на большом корпусе воркеры читают сначала релевантное, остаток отбрасывается не молча.
     const rank = rankMode(opts.rank ?? DEFAULTS.rank);
     const corpusChars = files.reduce((sum, f) => sum + f.size, 0);
-    if (rank === 'on' || (rank === 'auto' && corpusChars > DEFAULTS.rankChars)) {
-      const ranked = await rankFiles(files, query, { maxChars: DEFAULTS.rankChars });
-      ranking = { mode: rank, total: files.length, kept: ranked.files.length, dropped: ranked.dropped, maxChars: DEFAULTS.rankChars };
+    if (rank === 'on' || (rank === 'auto' && (files.length > limit || corpusChars > DEFAULTS.rankChars))) {
+      const ranked = await rankFiles(files, query, { maxChars: DEFAULTS.rankChars, maxFiles: limit });
+      ranking = { mode: rank, total: files.length, kept: ranked.files.length, dropped: ranked.dropped,
+        maxChars: DEFAULTS.rankChars, limit };
       files = ranked.files;
-      progress(`ranked ${ranking.total} files by relevance: kept ${ranking.kept}, dropped ${ranking.dropped} (budget ${DEFAULTS.rankChars} chars)`);
+      progress(`ranked ${ranking.total} files by relevance: kept ${ranking.kept}, dropped ${ranking.dropped} (limit ${limit}, budget ${DEFAULTS.rankChars} chars)`);
+    } else if (files.length > limit) {
+      files = files.slice(0, limit);
+      progress(`kept the first ${limit} of ${totalFiles} files (ranking is off)`);
     }
     // При фиксированном N корпус делится на N шардов (вызовов воркеров ровно N, пока шард влезает в fixedShardChars);
     // маленький корпус режется мельче, нижняя граница — 8k символов.
@@ -1142,6 +1159,8 @@ export async function swarmSearch(opts) {
       : DEFAULTS.shardChars;
     shards = await buildShards(files, { maxChars });
     if (!shards.length) throw new Error('no readable text files found under given paths');
+    const deduped = shards.reduce((sum, shard) => sum + (shard.deduped || 0), 0);
+    filesContext = { limit, total: totalFiles, selected: files.length, omitted: totalFiles - files.length, deduped };
     concurrency = fixedWorkers ?? Math.min(shards.length, DEFAULTS.maxAutoWorkers);
     progress(`${files.length} files → ${shards.length} shards, ${concurrency} parallel workers`);
     jobs = shards.map((shard, i) => ({
@@ -1397,6 +1416,8 @@ export async function swarmSearch(opts) {
     (retried ? ` · retried ${retried}` : '') +
     (mode === 'web' ? ` · status: ${status}` : '') +
     (ranking ? ` · ranked files: ${ranking.kept}/${ranking.total} kept, ${ranking.dropped} dropped` : '') +
+    (filesContext?.omitted && !ranking ? ` · files: ${filesContext.selected}/${filesContext.total} selected` : '') +
+    (filesContext?.deduped ? ` · duplicate file fragments linked: ${filesContext.deduped}` : '') +
     ` · sources traced to worker reports ${sourceCheck.verified}/${sourceCheck.total}` +
     ` · workers on ${familiesUsed.join(', ')} · synthesis: ${synthesisFailure ? `failed (${synthesisFailure.stage})` : `${synthesis.provider}:${synthesis.model}`}` +
     skippedNote +
@@ -1433,6 +1454,7 @@ export async function swarmSearch(opts) {
       retractions,
       retried,
       ranking,
+      ...(mode === 'files' ? { filesContext } : {}),
       sourceCheck,
       synthesis: { provider: synthesis.provider, model: synthesis.model },
       ...(synthesisAttempts.length ? { synthesisAttempts } : {}),

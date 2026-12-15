@@ -33,7 +33,7 @@ export const TOOLS = [
       properties: {
         query: { type: 'string', description: 'The research question or what to find.' },
         mode: { type: 'string', enum: ['auto', 'web', 'files', 'serp'], description: 'auto = files if paths given, else web. serp = native organic positions, or unavailable with a reason.' },
-        top_n: { type: 'integer', minimum: 1, maximum: 100, description: 'SERP: first N positions (default 10).' },
+        top_n: { type: 'integer', minimum: 1, maximum: 100, description: 'SERP: first N positions (default 10). Files: maximum ranked files sent to shards (default 8; 16 widens the context).' },
         region: { type: 'string', description: 'SERP search region passed to the provider, e.g. RU. Omit for provider default/unknown.' },
         paths: { type: 'array', items: { type: 'string' }, description: 'Local files/directories to scan (files mode).' },
         workers: {
