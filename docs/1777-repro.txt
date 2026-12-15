@@ -1,3 +1,18 @@
+=== STEP 0: files-mode context points ===
+src/swarm.mjs:36 DEFAULTS.filesResults (default 8)
+src/swarm.mjs:1144 files mode ranking/cap before sharding
+src/swarm.mjs:1160 buildShards call
+src/swarm.mjs:1166-1173 shards -> worker jobs
+src/swarm.mjs:1457 filesContext in report
+src/corpus.mjs:120 buildShards
+src/corpus.mjs:202 rankFiles
+
+Allowed edits: src/corpus.mjs, src/swarm.mjs, test/files-context-1777.test.mjs,
+docs/1777-repro.txt, docs/1777-measure.md
+Target tests: node --test test/files-context-1777.test.mjs test/synthesis-coverage-1684.test.mjs
+Adjacent check: node --test test/files-mode-regression.test.mjs
+Closing threshold: branch shard context <= 80% of origin/main and no relevant-file loss.
+
 === date ===
 Tue Dec 15 00:52:13 UTC 2026
 
