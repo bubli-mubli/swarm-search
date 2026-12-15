@@ -9,9 +9,63 @@ import { googleApi } from './google-api.mjs';
 import { openrouterApi } from './openrouter-api.mjs';
 import { arcodexCli } from './agentrouter-cli.mjs';
 
+const capabilities = (spec) => Object.freeze(spec);
+
+// What each source can do independently of whether it is installed or authorized.
+// read is conservative: true only when the adapter exposes a page-fetch tool.
+// Workers receive this verbatim; the final report also exposes it as structured data.
+export const SOURCE_CAPABILITIES = Object.freeze({
+  'arcodex-cli': capabilities({
+    search: true, read: false, discussions: true,
+    time: 'live web; publication dates vary',
+    authRequired: true, auth: 'AgentRouter subscription/login',
+  }),
+  'claude-cli': capabilities({
+    search: true, read: true, discussions: true,
+    time: 'live web; publication dates vary',
+    authRequired: true, auth: 'Claude subscription/login',
+  }),
+  anthropic: capabilities({
+    search: true, read: false, discussions: true,
+    time: 'live web; publication dates vary',
+    authRequired: true, auth: 'ANTHROPIC_API_KEY',
+  }),
+  'codex-cli': capabilities({
+    search: true, read: false, discussions: true,
+    time: 'live web; publication dates vary',
+    authRequired: true, auth: 'ChatGPT subscription/login',
+  }),
+  openai: capabilities({
+    search: true, read: false, discussions: true,
+    time: 'live web; publication dates vary',
+    authRequired: true, auth: 'OPENAI_API_KEY',
+  }),
+  'agy-cli': capabilities({
+    search: true, read: true, discussions: true,
+    time: 'live web; publication dates vary',
+    authRequired: true, auth: 'Antigravity login',
+  }),
+  google: capabilities({
+    search: true, read: false, discussions: true,
+    time: 'live web; publication dates vary',
+    authRequired: true, auth: 'GEMINI_API_KEY or GOOGLE_API_KEY',
+  }),
+  'gemini-cli': capabilities({
+    search: true, read: true, discussions: true,
+    time: 'live web; publication dates vary',
+    authRequired: true, auth: 'Google login or GEMINI_API_KEY',
+  }),
+  openrouter: capabilities({
+    search: true, read: false, discussions: true,
+    time: 'live web; publication dates vary',
+    authRequired: true, auth: 'OPENROUTER_API_KEY',
+  }),
+});
+
 // Порядок = приоритет автовыбора. Первым идёт Claude CLI (Haiku по подписке).
 // arcodex стоит первым, но попадает в автовыбор только если установлен; тогда agy идёт перед claude (см. ROUTER_CHAIN).
 export const PROVIDERS = [arcodexCli, claudeCli, anthropicApi, codexCli, openaiApi, agyCli, googleApi, geminiCli, openrouterApi];
+for (const provider of PROVIDERS) provider.capabilities = SOURCE_CAPABILITIES[provider.id];
 
 // Цепочка при найденном arcodex: arcodex → agy → claude. Авто-фолбэки не выходят за её пределы.
 const ROUTER_CHAIN = ['arcodex-cli', 'agy-cli', 'claude-cli'];
@@ -34,6 +88,8 @@ function orderFilesProviders(available) {
 
 export const byId = Object.fromEntries(PROVIDERS.map((p) => [p.id, p]));
 
+export const supportsCapability = (provider, capability) => provider?.capabilities?.[capability] !== false;
+
 export async function detectAvailable({ mode, kind } = {}) {
   const candidates = kind ? PROVIDERS.filter((p) => p.kind === kind) : PROVIDERS;
   const flags = await Promise.all(candidates.map((p) => Promise.resolve(p.detect()).catch(() => false)));
@@ -53,10 +109,14 @@ export async function resolveProviders(spec, { available, mode, remote = false, 
     raw = offlineParts.length ? offlineParts.join(',') : 'auto';
   }
   // Filter before auto selection and mixed family deduplication.
-  const compatible = avail.filter((p) => (mode !== 'files' || !p.webAlwaysOn) && (!remote || !p.localFiles));
+  const compatible = avail.filter((p) => (mode !== 'files' || !p.webAlwaysOn) &&
+    (!remote || !p.localFiles) && (mode !== 'web' || supportsCapability(p, 'search')));
   const requireCompatible = () => {
     if (compatible.length) return;
     if (!avail.length) throw new Error(noProvidersMessage());
+    if (mode === 'web' && avail.every((p) => !supportsCapability(p, 'search'))) {
+      throw new Error(`web mode: ${avail.map((p) => p.id).join(', ')} do not declare web search capability`);
+    }
     if (mode === 'files' && avail.every((p) => p.webAlwaysOn)) {
       throw new Error(`files mode: ${avail.map((p) => p.id).join(', ')} cannot run without web access; install arcodex or choose --provider claude-cli, codex-cli or gemini-cli.`);
     }
@@ -83,6 +143,9 @@ export async function resolveProviders(spec, { available, mode, remote = false, 
     const [id, ...rest] = part.trim().split(':');
     const provider = byId[id];
     if (!provider) throw new Error(`Unknown provider "${id}". Known: ${PROVIDERS.map((p) => p.id).join(', ')}`);
+    if (mode === 'web' && !supportsCapability(provider, 'search')) {
+      throw new Error(`web mode: ${provider.id} does not declare web search capability`);
+    }
     return { provider, model: rest.join(':') || undefined };
   });
 }
