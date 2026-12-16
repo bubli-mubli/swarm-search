@@ -1542,7 +1542,7 @@ export async function swarmSearch(opts) {
   const incompleteReason = mode !== 'files' ? null
     : synthesisRetry ? 'synthesis_input_budget'
       : synthesisFailure ? 'synthesis_failed'
-        : filesProcessed < filesTotal ? 'file_selection_limit' : null;
+        : filesContext.selected < filesTotal ? 'file_selection_limit' : null;
   const incomplete = Boolean(incompleteReason);
   if (incomplete) status = 'partial';
   const incompleteReasonText = incompleteReason === 'synthesis_input_budget'
@@ -1592,7 +1592,8 @@ export async function swarmSearch(opts) {
   const capabilitiesNote = sourceCapabilitiesMarkdown(sourceCapabilities, uncoveredCapabilities, russian);
 
   return {
-    markdown: incompleteNotice + answer + completenessNote(allReports, missingSources, russian) +
+    markdown: answer + (incompleteNotice ? `\n\n${incompleteNotice}` : '') +
+      completenessNote(allReports, missingSources, russian) +
       sourceOutcomesNote(allReports, russian) + capabilitiesNote + attemptsNote + synthesisNote + footer,
     report: {
       query,
