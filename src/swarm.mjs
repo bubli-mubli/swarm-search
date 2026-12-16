@@ -130,6 +130,24 @@ function noAnswerLine(failed, total, russian) {
   return `${russian ? 'ответа нет — сбои воркеров' : 'No answer — workers failed'}: ${failed}/${total}`;
 }
 
+function isSynthesisBudgetFailure(error) {
+  const budgetText = value => /weight_exceeds_budget|\b(?:HTTP\s*)?402\b/i.test(String(value || ''));
+  const attempts = error?.sourceAttempts ?? [];
+  if (attempts.length) {
+    return attempts.every(attempt => Number(attempt.sourceResult?.http_status) === 402 ||
+      budgetText(rawSourceAttemptReasons.get(attempt)?.message) ||
+      budgetText(rawSourceAttemptReasons.get(attempt)?.stderr));
+  }
+  return Number(error?.sourceResult?.http_status) === 402 || Number(error?.status) === 402 ||
+    budgetText(`${error?.message || ''} ${error?.stderr || ''}`);
+}
+
+function reduceSynthesisPrompt(prompt) {
+  const note = '\n\n[... synthesis input truncated to fit the provider budget ...]';
+  const cut = Math.max(note.length + 1, Math.ceil(prompt.length / 2));
+  return prompt.slice(0, Math.max(0, prompt.length - cut)).trimEnd() + note;
+}
+
 const rawSourceAttemptReasons = new WeakMap();
 
 function formatSourceAttempt(attempt) {
@@ -1431,10 +1449,35 @@ export async function swarmSearch(opts) {
     gapsBlock(allReports) +
     (ranking?.dropped ? `\n\n${ranking.dropped} of ${ranking.total} files were ranked as least relevant and not read (mention that coverage is partial).` : '');
   const synthRequest = { system: SYNTH_SYSTEM + languageHint, prompt: synthPrompt, web: false };
-  let synthesis, parsed, synthesisFailure;
+  let synthesis, parsed, synthesisFailure, synthesisRetry;
   let synthesisStage = 'synthesis';
   try {
-    synthesis = await synthesize(synthRequest, synthesisStage, DEFAULTS.synthesisTimeoutMs);
+    try {
+      synthesis = await synthesize(synthRequest, synthesisStage, DEFAULTS.synthesisTimeoutMs);
+    } catch (err) {
+      if (mode !== 'files' || !isSynthesisBudgetFailure(err)) throw err;
+      serviceCalls.push({ error: err });
+      const failedProviders = new Set((err.sourceAttempts ?? []).map(attempt => attempt.provider));
+      if (!failedProviders.size) failedProviders.add(synth.provider.id);
+      for (const id of failedProviders) failures.delete(id);
+      const reducedPrompt = reduceSynthesisPrompt(synthPrompt);
+      synthesisRetry = {
+        attempted: true,
+        code: 'SYNTHESIS_INPUT_BUDGET',
+        inputCharsBefore: synthPrompt.length,
+        inputCharsAfter: reducedPrompt.length,
+      };
+      progress(`synthesis: input budget exceeded (HTTP 402); retrying once with ${reducedPrompt.length} of ${synthPrompt.length} chars`);
+      try {
+        synthesis = await synthesize({ ...synthRequest, prompt: reducedPrompt },
+          'synthesis retry (reduced input)', DEFAULTS.synthesisTimeoutMs);
+        synthesisRetry.ok = true;
+      } catch (retryError) {
+        synthesisRetry.ok = false;
+        synthesisRetry.reason = String(retryError.message || retryError);
+        throw retryError;
+      }
+    }
     serviceCalls.push(synthesis);
     let formatResult = parseSynthesis(synthesis.text);
     if (formatResult && !formatResult.ok) {
@@ -1488,6 +1531,31 @@ export async function swarmSearch(opts) {
       ? (russian ? 'По отчётам нельзя ответить на вопрос.\n\n' : 'The reports do not support an answer.\n\n') : '';
     answer = `${noAnswerLine(failed1.length, round1.length, russian)}\n\n${coverageNote}${abstentionNote}${answer}`;
   }
+
+  const filesTotal = mode === 'files' ? filesContext.total : 0;
+  let filesProcessed = mode === 'files' ? filesContext.selected : 0;
+  if (mode === 'files') {
+    const processedShards = new Set(useful1.map(report => report.id));
+    filesProcessed = Math.min(filesContext.selected, shards.reduce((sum, shard, index) =>
+      sum + (processedShards.has(index + 1) ? shard.files.length : 0), 0));
+  }
+  const incompleteReason = mode !== 'files' ? null
+    : synthesisRetry ? 'synthesis_input_budget'
+      : synthesisFailure ? 'synthesis_failed'
+        : filesContext.selected < filesTotal ? 'file_selection_limit' : null;
+  const incomplete = Boolean(incompleteReason);
+  if (incomplete) status = 'partial';
+  const incompleteReasonText = incompleteReason === 'synthesis_input_budget'
+    ? (russian ? 'лимит бюджета синтеза (HTTP 402, вход уменьшен)' : 'synthesis input budget limit (HTTP 402, reduced input)')
+    : incompleteReason === 'synthesis_failed'
+      ? (russian ? 'синтез не выполнен' : 'synthesis failed')
+      : incompleteReason === 'file_selection_limit'
+        ? (russian ? `лимит выбора файлов (top-n: ${filesContext.limit})` : `file selection limit (top-n: ${filesContext.limit})`)
+        : null;
+  const incompleteNotice = incomplete
+    ? `${russian ? `НЕПОЛНЫЙ ОТВЕТ: обработано ${filesProcessed} из ${filesTotal} файлов, причина: ${incompleteReasonText}`
+      : `INCOMPLETE ANSWER: processed ${filesProcessed} of ${filesTotal} files, reason: ${incompleteReasonText}`}\n\n`
+    : '';
   const usage = summarizeUsage([...serviceCalls, ...allReports], useful1.length + useful2.length);
 
   const elapsed = ((Date.now() - started) / 1000).toFixed(1);
@@ -1506,6 +1574,7 @@ export async function swarmSearch(opts) {
     (mode === 'web' ? ` · status: ${status}` : '') +
     (ranking ? ` · ranked files: ${ranking.kept}/${ranking.total} kept, ${ranking.dropped} dropped` : '') +
     (filesContext?.omitted && !ranking ? ` · files: ${filesContext.selected}/${filesContext.total} selected` : '') +
+    (incomplete ? ` · incomplete: ${filesProcessed}/${filesTotal} files (${incompleteReason})` : '') +
     (filesContext?.deduped ? ` · duplicate file fragments linked: ${filesContext.deduped}` : '') +
     ` · sources traced to worker reports ${sourceCheck.verified}/${sourceCheck.total}` +
     ` · workers on ${familiesUsed.join(', ')} · synthesis: ${synthesisFailure ? `failed (${synthesisFailure.stage})` : `${synthesis.provider}:${synthesis.model}`}` +
@@ -1523,7 +1592,8 @@ export async function swarmSearch(opts) {
   const capabilitiesNote = sourceCapabilitiesMarkdown(sourceCapabilities, uncoveredCapabilities, russian);
 
   return {
-    markdown: answer + completenessNote(allReports, missingSources, russian) +
+    markdown: answer + (incompleteNotice ? `\n\n${incompleteNotice}` : '') +
+      completenessNote(allReports, missingSources, russian) +
       sourceOutcomesNote(allReports, russian) + capabilitiesNote + attemptsNote + synthesisNote + footer,
     report: {
       query,
@@ -1533,7 +1603,7 @@ export async function swarmSearch(opts) {
         workers: budget.mode === 'auto' ? fixedWorkers : budget.workers,
         rounds,
       },
-      ...(mode === 'web' || synthesisFailure ? { status } : {}),
+      ...(mode === 'web' || synthesisFailure || incomplete ? { status } : {}),
       plannedBy,
       rounds,
       round2Mode: rounds === 2 ? round2Mode : null,
@@ -1546,6 +1616,8 @@ export async function swarmSearch(opts) {
       retractions,
       retried,
       ranking,
+      ...(incomplete ? { incomplete: true, filesProcessed, filesTotal, incompleteReason } : {}),
+      ...(synthesisRetry ? { synthesisRetry } : {}),
       ...(mode === 'files' ? { filesContext } : {}),
       sourceCheck,
       synthesis: { provider: synthesis.provider, model: synthesis.model },
