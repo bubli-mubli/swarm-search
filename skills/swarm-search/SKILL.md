@@ -1,6 +1,6 @@
 ---
 name: swarm-search
-description: Use when a question needs broad, multi-angle research (state of the art, comparisons, "what do people say about X", market/price/version checks) or when something must be found across a large set of files — and it is worth spending a few minutes to get a sourced, cross-checked summary. Runs the `swarm_search` MCP tool: several cheap workers (Claude Haiku by default; GPT / Gemini optional) search in parallel, one synthesizer merges results. Do not use for single-fact lookups or questions answerable from the current context.
+description: "Does: broad, multi-angle web research or a scan of a large local codebase/doc set via `swarm_search` (parallel workers + one synthesizer) for a sourced summary. Does not: edit/run tasks, answer single-fact or in-context questions, search the internet in files mode, scan project code in web mode, or provide a model second opinion — use `council`. Choose another mode or tool: files mode + `paths` for project code, web mode for the internet, serp mode for native organic positions, ordinary search/context for one fact, `council` for a second opinion. Next: call `swarm_search` with the matching mode; if no provider is available, call `swarm_providers`."
 ---
 
 # Swarm search
