@@ -23,9 +23,11 @@ export const TOOLS = [
   {
     name: 'swarm_search',
     description:
-      'Parallel swarm research. Splits the question into sub-questions, runs N cheap LLM workers in parallel ' +
+      'Does: parallel swarm research — splits the question into sub-questions, runs N cheap LLM workers in parallel ' +
       '(web search, or a scan of local files when `paths` is given), then one synthesizer returns a sourced summary. ' +
-      'Use for broad research questions, multi-source comparisons, "what is the current state of X", or scanning a large codebase/doc set for something. ' +
+      'Does not: edit/run tasks, answer single-fact or in-context questions, search the internet in files mode, scan project files in web mode, or provide a model second opinion — use `council`. ' +
+      'Choose another mode or tool: files mode + `paths` for project code, web mode for the internet, serp mode for native organic positions, ordinary search/context for one fact, `council` for a second opinion. ' +
+      'Next: call `swarm_search` with the matching mode; if no provider is available, call `swarm_providers`. ' +
       'Returns content with one text item (untrusted-data warning + Markdown) and structuredContent with a JSON report object; fields vary by mode (web/files/serp). ' +
       'Tool error results contain text content and isError: true.',
     inputSchema: {
@@ -80,7 +82,10 @@ export const TOOLS = [
   {
     name: 'swarm_providers',
     description:
-      'List LLM providers this machine can use for swarm workers (installed CLIs and API keys present). ' +
+      'Does: list LLM providers this machine can use for swarm workers (installed CLIs and API keys present). ' +
+      'Does not: search the web, scan local files, edit/run tasks, or provide a model second opinion — use `council`. ' +
+      'Choose another mode or tool: `swarm_search` files mode + `paths` for project code, web mode for the internet, serp mode for native organic positions; call this after a no-provider error. ' +
+      'Next: call `swarm_search` with an available provider, or configure a CLI/API key. ' +
       'Returns content with one text item: one line per provider with ✓/✗ availability, id, label, and optional default model; no structuredContent.',
     inputSchema: { type: 'object', properties: {} },
   },
