@@ -65,6 +65,8 @@ const FILES_API_BY_CLI = new Map([
   ['claude-cli', 'anthropic'], ['codex-cli', 'openai'], ['gemini-cli', 'google'],
 ]);
 const FILES_API_HINT = 'configure an API provider (CLI: --provider anthropic, openai or google; MCP: provider)';
+const isNoRetrieval = (r) => r?.retrieval === 'no-retrieval';
+const noRetrievalTag = (r) => isNoRetrieval(r) ? ' [no-retrieval: no sources]' : '';
 
 function canDisableFilesWeb({ provider, model = provider.defaultModel }) {
   return !provider.webAlwaysOn && (provider.id !== 'openrouter' || !model?.endsWith(':online'));
@@ -120,7 +122,7 @@ function rawTextBlock(text) {
 function rawWorkerReports(reports, mode, russian) {
   // Markdown retains the usual source filtering; full texts stay in the structured report.
   return (russian ? '## Исходные отчёты воркеров' : '## Raw worker reports') + '\n\n' + reports.map(r =>
-    `### Worker ${r.id} (${r.provider}${r.model ? `:${r.model}` : ''})\n` +
+    `### Worker ${r.id} (${r.provider}${r.model ? `:${r.model}` : ''})${noRetrievalTag(r)}\n` +
     `_[untrusted source: ${mode === 'files' ? 'files' : 'web pages'} via worker reports]_\n\n` +
     rawTextBlock(`${russian ? 'Задание' : 'Task'}: ${r.label}\n\n${r.ok ? synthesisReportText(r) : r.error || 'Worker failed'}`),
   ).join('\n\n');
@@ -394,6 +396,7 @@ const SYNTH_SYSTEM =
   'In web mode, only code-generated VERIFIED=yes means HTTP 200 and an exact quote found in the fetched page. ' +
   'Preserve unverified reasons and treat those claims as unconfirmed; never promote them to verified. ' +
   'Source provenance gives source_url, fetched_at and status per finding; null fetched_at means no source fetch was made. ' +
+  'Worker reports marked [no-retrieval: no sources] have no retrieved evidence: never cite them as [n] sources and never list them in Sources; mention them only as explicitly unsourced context. ' +
   'For unavailable sources, explicitly say the answer is incomplete, list the missing URLs and do not guess their facts. ' +
   'Source outcomes distinguish ok_empty (a successful empty result) from timeout, http_error, rate_limit, auth, auth_error, network_error, parse_error and unknown_error. ' +
   'Report the number and reasons of failed source checks separately from empty results; failures never establish that nothing exists. ' +
@@ -667,6 +670,16 @@ function* shownFileRefs(list, paths, ranges) {
   }
 }
 
+function reportHasFileCitation(text, ranges) {
+  const paths = [...ranges.keys()].sort((left, right) => right.length - left.length);
+  const section = text.split(/^\s*#+[ \t]+/m).find(part => /^Findings\s*\n/i.test(part));
+  for (const line of section?.split('\n') ?? []) {
+    const [, list] = splitFallbackFinding(line);
+    if (list && shownFileRefs(list, paths, ranges).next().value) return true;
+  }
+  return false;
+}
+
 function splitFallbackFinding(line) {
   const finding = /^\s*(?:[-*+]|\d+[.)])\s+(.+?)\)\.?(?: — VERIFIED=unverified \(no_fetch_files_mode\))?\s*$/.exec(line)?.[1];
   if (!finding) return [];
@@ -688,8 +701,9 @@ function splitFallbackFinding(line) {
 function fileFallback(reports, shards, useful, cap, russian) {
   const followup = shardRanges(cap ? useful.map(r => shards[r.id - 1]) : [], cap);
   const refs = new Map(), items = new Set(), bodyUnverified = new Set();
-  for (const { id, ok, sourceResult, text: report } of reports) {
-    if (!ok || sourceResult.status !== 'ok') continue;
+  for (const item of reports) {
+    if (!item.ok || item.sourceResult.status !== 'ok' || isNoRetrieval(item)) continue;
+    const { id, text: report } = item;
     const ranges = id > shards.length ? followup : shardRanges([shards[id - 1]]);
     const paths = [...ranges.keys()].sort((left, right) => right.length - left.length);
     const section = report.split(/^\s*#+[ \t]+/m).find(part => /^Findings\s*\n/i.test(part));
@@ -723,7 +737,8 @@ const NOT_FOUND_MARK = ' — **source not found in worker reports**';
  * Возвращает { markdown, check }.
  */
 export function verifySources(text, reports) {
-  const index = refIndex(reports.map((r) => (typeof r === 'string' ? r : r.text || '')).join('\n'));
+  const citableReports = reports.filter((r) => typeof r === 'string' || !isNoRetrieval(r));
+  const index = refIndex(citableReports.map((r) => (typeof r === 'string' ? r : r.text || '')).join('\n'));
   const { lines, head, cited, entries } = SYNTH_FORMAT.parse(stripVerification(text));
   const verification = [];
   const bodyEnd = head === -1 ? lines.length : head;
@@ -735,7 +750,7 @@ export function verifySources(text, reports) {
       bodyUnverified.push(...missing);
       lines[i] += NOT_FOUND_MARK;
     }
-    const evidence = extractRefs(lines[i]).filter(isUrl).map((url) => sourceEvidence(url, reports));
+    const evidence = extractRefs(lines[i]).filter(isUrl).map((url) => sourceEvidence(url, citableReports));
     verification.push(...evidence);
     if (evidence.length) {
       bodyUnverified.push(...evidence.filter((e) => e.verified !== 'yes' && !missing.includes(e.url)).map((e) => e.url));
@@ -758,7 +773,7 @@ export function verifySources(text, reports) {
       }
       const missing = refs.filter((r) => !refInReports(r, index));
       if (missing.length) lines[i] += NOT_FOUND_MARK;
-      const evidence = refs.filter(isUrl).map((url) => ({ n, ...sourceEvidence(url, reports) }));
+      const evidence = refs.filter(isUrl).map((url) => ({ n, ...sourceEvidence(url, citableReports) }));
       verification.push(...evidence);
       if (evidence.length) {
         lines[i] = lines[i].replace(/\bVERIFIED=unverified \(no_fetch\)/g, '').trimEnd() +
@@ -1223,6 +1238,15 @@ export async function swarmSearch(opts) {
         report.sourceResult = { status: 'ok_empty' };
         if (lastAttempt) lastAttempt.sourceResult = report.sourceResult;
       }
+      const fileRanges = mode !== 'files' || !shards ? null
+        : jobs[index].id <= shards.length ? shardRanges([shards[jobs[index].id - 1]]) : shardRanges(shards);
+      const hasSources = mode === 'web'
+        ? report.sources?.length > 0
+        : extractRefs(report.text).some((ref) => !isUrl(ref)) ||
+          Boolean(fileRanges && reportHasFileCitation(report.text, fileRanges));
+      if (report.ok && isUseful(report) && !hasSources) {
+        report.retrieval = 'no-retrieval';
+      }
       return { ...report, sourceResults: workerSourceResults(report) };
     });
   };
@@ -1328,7 +1352,7 @@ export async function swarmSearch(opts) {
 
   // Отчёт воркера в промпте: заголовок с моделью, текст — в data-обёртке с нейтрализованными ролями.
   const reportBlock = (r, prefix = 'Worker') =>
-    `### ${prefix} ${r.id} (${r.provider}${r.model ? `:${r.model}` : ''})${r.status !== 'ok' && r.sourceResult.status !== 'ok_empty' ? ` [${r.status}: source coverage incomplete]` : ''}\n` +
+    `### ${prefix} ${r.id} (${r.provider}${r.model ? `:${r.model}` : ''})${noRetrievalTag(r)}${r.status !== 'ok' && r.sourceResult.status !== 'ok_empty' ? ` [${r.status}: source coverage incomplete]` : ''}\n` +
     wrapUntrusted(`Report label: ${r.label}\n${reportProvenance(r)}`, dataTag, `${prefix.toLowerCase()} ${r.id} report`);
   const gapsBlock = (reports) => {
     const missing = unavailableSources(reports);
@@ -1396,7 +1420,7 @@ export async function swarmSearch(opts) {
           .filter((o) => o.id !== r.id)
           .map((o, k) => {
             const name = `Report ${String.fromCharCode(65 + k)}`;
-            return `### ${name} — quoted report\n${wrapUntrusted(`Report label: ${o.label}\n${reportProvenance(o)}`, dataTag, name)}`;
+            return `### ${name} — quoted report${noRetrievalTag(o)}\n${wrapUntrusted(`Report label: ${o.label}\n${reportProvenance(o)}`, dataTag, name)}`;
           })
           .join('\n\n');
         return {
@@ -1567,8 +1591,11 @@ export async function swarmSearch(opts) {
   const budgetNote = budget.mode === 'auto'
     ? `budget: auto (${fixedWorkers ? `${fixedWorkers} workers` : `up to ${DEFAULTS.maxAutoWorkers} workers`}, ${roundLabel(rounds)})`
     : `budget: ${budget.mode} (${budget.workers} worker${budget.workers === 1 ? '' : 's'}, ${roundLabel(budget.rounds)})`;
+  const noRetrievalCount = round1.filter(isNoRetrieval).length;
+  const noRetrievalNote = ` · no-retrieval: ${noRetrievalCount}/${round1.length} (${round1.length ? Math.round(noRetrievalCount * 100 / round1.length) : 0}%)`;
   const footer =
     `\n\n---\n_swarm-search · mode: ${mode} · workers: ${round1.length} (${plannedBy}; ${useful1.length} useful, ${failed1.length} failed) · ${budgetNote}` +
+    noRetrievalNote +
     (rounds === 2 ? ` · round 2: ${round2Note}` : '') +
     (retried ? ` · retried ${retried}` : '') +
     (mode === 'web' ? ` · status: ${status}` : '') +
