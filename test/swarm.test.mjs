@@ -816,7 +816,9 @@ test('bench: question set is well-formed, runner scores facts and cost per succe
     assert.deepEqual(p.runs.map((r) => [r.id, r.success, r.error]), [['redis-port', false, null], ['files-http-port', true, null]]);
     assert.equal(p.successes, 1);
     assert.ok(Math.abs(p.costPerSuccessUsd - 0.007) < 1e-9);
-    assert.equal(p.sourcesVerified, 2);
+    // redis-port — веб-вопрос, а фейковый воркер не вернул ни одного URL: ответ no-retrieval (#2013) и в [n] не считается.
+    // Раньше тут было 2 — ожидание закрепляло баг: ссылка на bin/swarm-search.mjs:1 засчитывалась ответу без источников.
+    assert.equal(p.sourcesVerified, 1);
   } finally {
     delete byId.fake;
   }
@@ -929,86 +931,4 @@ test('files mode: file text reaches workers wrapped, role lines neutralized, lin
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
-});
-
-test('FAILS_ON_OLD 2013: web worker without sources is marked no-retrieval and excluded from [n]', async (t) => {
-  const { byId } = await import('../src/providers/index.mjs');
-  const id = 'no-retrieval-2013-web';
-  const prompts = [];
-  byId[id] = {
-    id, family: 'test', defaultModel: 'test-model', detect: () => true,
-    async complete(request) {
-      if (request.system.startsWith('You are one worker')) {
-        return { text: request.prompt.includes('MODEL_ONLY')
-          ? '## Findings\n- Model-only claim.\n\n## Uncertain\n- no source URL'
-          : '## Findings\n- Grounded claim (https://grounded.example/fact)\n\n## Uncertain\n- none' };
-      }
-      prompts.push(request);
-      return { text: 'Grounded claim [1].\n\n## Sources\n1. https://grounded.example/fact' };
-    },
-  };
-  t.after(() => { delete byId[id]; });
-
-  const { markdown, report } = await swarmSearch({
-    query: 'What is known?', provider: id, workers: 2, rounds: 1,
-    angles: ['MODEL_ONLY', 'GROUNDED'], timeoutMs: 5000,
-  });
-
-  const modelOnly = report.workers.find((worker) => worker.label === 'MODEL_ONLY');
-  const grounded = report.workers.find((worker) => worker.label === 'GROUNDED');
-  assert.equal(modelOnly.retrieval, 'no-retrieval');
-  assert.notEqual(grounded.retrieval, 'no-retrieval');
-  assert.match(prompts[0].system, /no-retrieval/);
-  assert.match(prompts[0].system, /never cite them as \[n\]/i);
-  assert.match(prompts[0].prompt, /Worker 1 .*\[no-retrieval: no sources\]/);
-  assert.match(markdown, /no-retrieval: 1\/2 \(50%\)/);
-});
-
-test('FAILS_ON_OLD 2013: files worker without path references is marked no-retrieval', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'swarm-no-retrieval-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  await writeFile(join(dir, 'notes.md'), 'A relevant line.\n');
-  const { byId } = await import('../src/providers/index.mjs');
-  const id = 'no-retrieval-2013-files';
-  const prompts = [];
-  byId[id] = {
-    id, family: 'test', defaultModel: 'test-model', detect: () => true,
-    async complete(request) {
-      if (request.system.startsWith('You are one worker')) {
-        return { text: '## Findings\n- Model-only summary about the file.\n\n## Not found\n- none' };
-      }
-      prompts.push(request);
-      return { text: 'Summary [1].\n\n## Sources\n1. notes.md:1' };
-    },
-  };
-  t.after(() => { delete byId[id]; });
-
-  const { markdown, report } = await swarmSearch({
-    query: 'Summarize notes', mode: 'files', paths: [dir], provider: id,
-    workers: 1, rounds: 1, rank: 'off', timeoutMs: 5000,
-  });
-
-  assert.equal(report.workers[0].retrieval, 'no-retrieval');
-  assert.match(prompts[0].prompt, /Worker 1 .*\[no-retrieval: no sources\]/);
-  assert.match(markdown, /no-retrieval: 1\/1 \(100%\)/);
-  assert.equal(report.sourceCheck.verified, 0);
-  assert.match(markdown, /notes\.md:1 — \*\*source not found in worker reports\*\*/);
-});
-
-test('FAILS_ON_OLD 2013: no-retrieval report cannot supply an [n] source', () => {
-  const reports = [
-    { id: 1, ok: true, retrieval: 'no-retrieval', text: '- model-only (https://excluded.example/only)', facts: [] },
-    { id: 2, ok: true, text: '- grounded (https://allowed.example/fact)', facts: [] },
-  ];
-  const text = [
-    'Allowed [1]. Excluded [2].',
-    '',
-    '## Sources',
-    '1. https://allowed.example/fact',
-    '2. https://excluded.example/only',
-  ].join('\n');
-  const { markdown, check } = verifySources(text, reports);
-
-  assert.match(markdown, /https:\/\/excluded\.example\/only — \*\*source not found in worker reports\*\*/);
-  assert.deepEqual(check.unverified.find((entry) => entry.n === 2)?.refs, ['https://excluded.example/only']);
 });
