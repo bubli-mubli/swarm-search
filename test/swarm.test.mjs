@@ -806,8 +806,8 @@ test('bench: question set is well-formed, runner scores facts and cost per succe
     id: 'fake', family: 'fake', defaultModel: 'm', detect: () => true,
     async complete({ system }) {
       if (system.startsWith('You split')) return { text: '["a"]', usage: { inputTokens: 1, outputTokens: 1, costUsd: 0.001 } };
-      if (system.startsWith('You are one worker')) return { text: '## Findings\n- 8787 (bin/swarm-search.mjs:1)', usage: { inputTokens: 1, outputTokens: 1, costUsd: 0.002 } };
-      return { text: 'Default port is 8787 [1].\n\n## Sources\n1. bin/swarm-search.mjs:1', usage: { inputTokens: 1, outputTokens: 1, costUsd: 0.001 } };
+      if (system.startsWith('You are one worker')) return { text: '## Findings\n- 8787 (swarm-search.mjs:1)', usage: { inputTokens: 1, outputTokens: 1, costUsd: 0.002 } };
+      return { text: 'Default port is 8787 [1].\n\n## Sources\n1. swarm-search.mjs:1', usage: { inputTokens: 1, outputTokens: 1, costUsd: 0.001 } };
     },
   };
   try {
@@ -816,7 +816,9 @@ test('bench: question set is well-formed, runner scores facts and cost per succe
     assert.deepEqual(p.runs.map((r) => [r.id, r.success, r.error]), [['redis-port', false, null], ['files-http-port', true, null]]);
     assert.equal(p.successes, 1);
     assert.ok(Math.abs(p.costPerSuccessUsd - 0.007) < 1e-9);
-    assert.equal(p.sourcesVerified, 2);
+    // redis-port — веб-вопрос, а фейковый воркер не вернул ни одного URL: ответ no-retrieval (#2013) и в [n] не считается.
+    // Раньше тут было 2 — ожидание закрепляло баг: ссылка на bin/swarm-search.mjs:1 засчитывалась ответу без источников.
+    assert.equal(p.sourcesVerified, 1);
   } finally {
     delete byId.fake;
   }

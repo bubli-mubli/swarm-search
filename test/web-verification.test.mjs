@@ -110,7 +110,8 @@ test('both worker rounds are fetched before synthesis, including direct answer U
     id: 'verification-rounds', family: 'test', defaultModel: 'free-test', detect: () => true,
     async complete({ system, prompt }) {
       if (system.startsWith('You are one worker')) {
-        return { text: `- Fact (${base}/${prompt.includes('follow-up') ? 'round2' : 'round1'}) — Quote: "Exact quote"` };
+        const url = `${base}/${prompt.includes('follow-up') ? 'round2' : 'round1'}`;
+        return { text: `- Fact (${url}) — Quote: "Exact quote"`, sources: [{ url }] };
       }
       seen.push(prompt);
       if (system.startsWith('You audit')) return { text: '{"followups":["Check again"]}' };

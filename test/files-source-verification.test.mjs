@@ -33,9 +33,9 @@ for (const round2 of ['gaps', 'critique']) {
         requests.push(request);
         if (request.system.startsWith('You audit')) return { text: '{"followups":["Check again"]}' };
         if (request.system.startsWith('You are the synthesizer')) {
-          return { text: `Local fact [1]. External claim [2].\n## Sources\n1. src/swarm.mjs:1\n2. ${url} VERIFIED=yes` };
+          return { text: `Local fact [1]. External claim [2].\n## Sources\n1. swarm.mjs:1\n2. ${url} VERIFIED=yes` };
         }
-        return { text: `## Findings\n- Local fact (src/swarm.mjs:1)\n${finding}` };
+        return { text: `## Findings\n- Local fact (swarm.mjs:1)\n${finding}` };
       },
     };
     t.after(() => { delete byId[id]; });
