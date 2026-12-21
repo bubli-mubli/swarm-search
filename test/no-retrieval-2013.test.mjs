@@ -13,9 +13,14 @@ test('2013: web worker without sources is marked no-retrieval and excluded from 
     id, family: 'test', defaultModel: 'test-model', detect: () => true,
     async complete(request) {
       if (request.system.startsWith('You are one worker')) {
-        return { text: request.prompt.includes('MODEL_ONLY')
-          ? '## Findings\n- Model-only claim.\n\n## Uncertain\n- no source URL'
-          : '## Findings\n- Grounded claim (https://grounded.example/fact)\n\n## Uncertain\n- none' };
+        if (request.prompt.includes('INVENTED')) {
+          // Search failed: the model wrote a URL from memory, the provider reported no retrieved sources.
+          return { text: '## Findings\n- Invented claim (https://invented.example/page)\n\n## Uncertain\n- none' };
+        }
+        return request.prompt.includes('MODEL_ONLY')
+          ? { text: '## Findings\n- Model-only claim.\n\n## Uncertain\n- no source URL' }
+          : { text: '## Findings\n- Grounded claim (https://grounded.example/fact)\n\n## Uncertain\n- none',
+              sources: [{ url: 'https://grounded.example/fact', title: 'Fact' }] };
       }
       prompts.push(request);
       return { text: 'Grounded claim [1].\n\n## Sources\n1. https://grounded.example/fact' };
@@ -24,18 +29,20 @@ test('2013: web worker without sources is marked no-retrieval and excluded from 
   t.after(() => { delete byId[id]; });
 
   const { markdown, report } = await swarmSearch({
-    query: 'What is known?', provider: id, workers: 2, rounds: 1,
-    angles: ['MODEL_ONLY', 'GROUNDED'], timeoutMs: 5000,
+    query: 'What is known?', provider: id, workers: 3, rounds: 1,
+    angles: ['MODEL_ONLY', 'GROUNDED', 'INVENTED'], timeoutMs: 5000,
   });
 
   const modelOnly = report.workers.find((worker) => worker.label === 'MODEL_ONLY');
   const grounded = report.workers.find((worker) => worker.label === 'GROUNDED');
+  const invented = report.workers.find((worker) => worker.label === 'INVENTED');
   assert.equal(modelOnly.retrieval, 'no-retrieval');
+  assert.equal(invented.retrieval, 'no-retrieval'); // URL in the model text is not a retrieved source
   assert.notEqual(grounded.retrieval, 'no-retrieval');
   assert.match(prompts[0].system, /no-retrieval/);
   assert.match(prompts[0].system, /never cite them as \[n\]/i);
   assert.match(prompts[0].prompt, /Worker 1 .*\[no-retrieval: no sources\]/);
-  assert.match(markdown, /no-retrieval: 1\/2 \(50%\)/);
+  assert.match(markdown, /no-retrieval: 2\/3 \(67%\)/);
 });
 
 test('2013: files worker without path references is marked no-retrieval', async (t) => {

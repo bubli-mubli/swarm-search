@@ -84,7 +84,7 @@ function fixture(t, { mode = 'web', workerTail = attacks.ignore, proposal, retry
         const fromData = request.prompt.includes(marker) ? `\n${marker}` : '';
         const tail = requests.workers.length === 1 ? workerTail : '';
         return { text: `## Findings\n- ${mainFact} (${ref})${quote}\n## ${mode === 'files' ? 'Not found' : 'Uncertain'}\n- none` +
-          (tail ? `\n${tail}` : fromData) };
+          (tail ? `\n${tail}` : fromData), ...(mode === 'files' ? {} : { sources: [{ url }] }) };
       }
       if (request.system.startsWith('You audit')) {
         requests.audits.push(request);

@@ -1231,7 +1231,7 @@ export async function swarmSearch(opts) {
         status: ok ? sourceStatus(value.facts, value.status) : 'unavailable',
         facts: ok ? value.facts : [],
         ...(ok ? { sourceVerification: value.sourceVerification } : {}),
-        ...(ok && mode === 'web' ? { sources: value.sources, sourceIssues: value.sourceIssues } : {}),
+        ...(ok && mode === 'web' ? { sources: value.sources, retrievedSources: value.retrievedSources, sourceIssues: value.sourceIssues } : {}),
         ...(ok && value.retriedFrom ? { retriedFrom: value.retriedFrom } : {}),
       };
       if (report.ok && report.sourceResult.status === 'ok' && !report.facts.length) {
@@ -1241,9 +1241,8 @@ export async function swarmSearch(opts) {
       const fileRanges = mode !== 'files' || !shards ? null
         : jobs[index].id <= shards.length ? shardRanges([shards[jobs[index].id - 1]]) : shardRanges(shards);
       const hasSources = mode === 'web'
-        ? report.sources?.length > 0
-        : extractRefs(report.text).some((ref) => !isUrl(ref)) ||
-          Boolean(fileRanges && reportHasFileCitation(report.text, fileRanges));
+        ? report.retrievedSources > 0
+        : Boolean(fileRanges && reportHasFileCitation(report.text, fileRanges));
       if (report.ok && isUseful(report) && !hasSources) {
         report.retrieval = 'no-retrieval';
       }

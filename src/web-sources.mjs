@@ -29,6 +29,8 @@ export function workerSources(result) {
   };
   for (const source of Array.isArray(result.sources) ? result.sources : []) add(source);
   if (result.source_url) add(result.source_url);
+  // Retrieved = reported by the provider's search/read step. URLs written in the model text are not evidence of retrieval.
+  const retrievedSources = sources.size;
   for (const url of inText) add(url);
   const missing = [...sources.keys()].filter(url => !inText.has(url));
   if (missing.length) text += `\n\nProvider sources:\n${missing.map(url => `- ${url}`).join('\n')}`;
@@ -37,5 +39,5 @@ export function workerSources(result) {
     if (reason) sourceIssues.push({ url, reason });
   }
   if (!sources.size) sourceIssues.push({ reason: 'missing_source_url' });
-  return { text, sources: [...sources.values()], sourceIssues, status: sourceIssues.length ? 'partial' : 'ok' };
+  return { text, sources: [...sources.values()], retrievedSources, sourceIssues, status: sourceIssues.length ? 'partial' : 'ok' };
 }
