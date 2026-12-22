@@ -181,3 +181,70 @@ test('MCP contract: breaking edits are reported by parameter name, optional addi
     assert.deepEqual(breaksAfter((tool) => { tool.properties.mode.enum.push('extra'); tool.properties.workers.maximum = 99; }), []);
   });
 });
+
+const LONG = 'x'.repeat(1_000_000);
+const INTERNAL_ERROR = /is not a function|is not iterable|Cannot read propert|is not defined/;
+// Сервер отвечает ошибкой, но её текст — внутренняя ошибка JS без объяснения, что не так с параметром.
+const UNCLEAR_TYPE_ERRORS = ['paths', 'provider', 'synth_provider'];
+
+// Ответ — либо обычный результат, либо ошибка с текстом; возвращает текст ошибки или null.
+function errorText(response, label) {
+  const text = response.error ? response.error.message : response.result?.content?.[0]?.text;
+  assert.ok(typeof text === 'string' && text.trim(), `${label}: empty answer ${show(response).slice(0, 300)}`);
+  return response.error || response.result.isError ? text : null;
+}
+
+function wrongTypes(schema) {
+  return schema.type === 'string' ? [42, { a: 1 }, ['a']] : ['abc', { a: 1 }, true];
+}
+
+test('MCP tools/call: invalid input gets an answer and the server survives', { timeout: 120_000 }, async (t) => {
+  const server = startServer();
+  t.after(() => server.kill());
+  const call = async (label, args, name = 'swarm_search') =>
+    errorText(await server.request('tools/call', { name, arguments: args }, label), label);
+  // Верный вызов доходит до синтеза: иначе проверки ниже видели бы только ранний отказ.
+  const assertWorks = async (label, args) => {
+    const response = await server.request('tools/call', { name: 'swarm_search', arguments: args }, label);
+    assert.equal(errorText(response, label), null, label);
+    assert.match(response.result.content[0].text, /STUB_ANSWER/, label);
+  };
+  await assertWorks('valid call', { query: 'q' });
+
+  await t.test('missing or empty required parameter is named in the error', async () => {
+    for (const args of [undefined, {}, { mode: 'web' }, { query: '' }, { query: '   ' }, { query: null }]) {
+      assert.match(await call(`arguments=${show(args)}`, args) ?? 'no error', /query is required/);
+    }
+  });
+
+  await t.test('unknown parameter and unknown tool', async () => {
+    await assertWorks('unknown parameter', { query: 'q', no_such_parameter: 1 });
+    assert.equal(await call('swarm_providers unknown parameter', { no_such_parameter: 1 }, 'swarm_providers'), null);
+    assert.match(await call('unknown tool', {}, 'no_such_tool') ?? 'no error', /Unknown tool: no_such_tool/);
+  });
+
+  for (const [param, schema] of Object.entries(saved.swarm_search.properties)) {
+    await t.test(`${param}: wrong type, empty string, very long string`, async () => {
+      for (const value of wrongTypes(schema)) {
+        const label = `${param}=${show(value)}`;
+        const error = await call(label, { query: 'q', [param]: value });
+        if (!UNCLEAR_TYPE_ERRORS.includes(param)) assert.doesNotMatch(error ?? '', INTERNAL_ERROR, label);
+      }
+      for (const [label, value] of [['empty string', ''], ['long string', LONG], ...(schema.type === 'array' ? [['long item', [LONG]]] : [])]) {
+        const error = await call(`${param}: ${label}`, { query: 'q', [param]: value });
+        if (!UNCLEAR_TYPE_ERRORS.includes(param)) assert.doesNotMatch(error ?? '', INTERNAL_ERROR, `${param}: ${label}`);
+      }
+    });
+  }
+
+  await t.test('wrong type errors do not leak internal JS messages', { todo: 'paths, provider, synth_provider need type checks in src' }, async () => {
+    for (const param of UNCLEAR_TYPE_ERRORS) {
+      for (const value of wrongTypes(saved.swarm_search.properties[param])) {
+        assert.doesNotMatch(await call(param, { query: 'q', [param]: value }) ?? '', INTERNAL_ERROR, `${param}=${show(value)}`);
+      }
+    }
+  });
+
+  await assertWorks('valid call after invalid ones', { query: 'q' });
+  assert.deepEqual(await server.finish(), { code: 0, signal: null });
+});
