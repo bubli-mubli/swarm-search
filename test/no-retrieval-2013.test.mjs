@@ -93,3 +93,26 @@ test('2013: no-retrieval report cannot supply an [n] source', () => {
   assert.match(markdown, /https:\/\/excluded\.example\/only — \*\*source not found in worker reports\*\*/);
   assert.deepEqual(check.unverified.find((entry) => entry.n === 2)?.refs, ['https://excluded.example/only']);
 });
+
+test('2034: no-retrieval share counts round 2 workers too', async (t) => {
+  const { byId } = await import('../src/providers/index.mjs');
+  const id = 'no-retrieval-2034-r2';
+  byId[id] = {
+    id, family: 'test', defaultModel: 'test-model', detect: () => true,
+    async complete(request) {
+      if (request.system.startsWith('You are one worker')) {
+        return { text: '## Findings\n- Model-only claim.\n\n## Uncertain\n- no source URL' };
+      }
+      return { text: 'Unsourced answer.' };
+    },
+  };
+  t.after(() => { delete byId[id]; });
+
+  const { markdown, report } = await swarmSearch({
+    query: 'What is known?', provider: id, workers: 2, rounds: 2, round2: 'critique',
+    angles: ['A', 'B'], timeoutMs: 5000,
+  });
+  assert.match(markdown, /round 2: critique: 2\/2/);
+  assert.equal(report.workers.length, 2);
+  assert.match(markdown, /no-retrieval: 4\/4 \(100%\)/);
+});

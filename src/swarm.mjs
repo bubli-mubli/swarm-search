@@ -1590,8 +1590,8 @@ export async function swarmSearch(opts) {
   const budgetNote = budget.mode === 'auto'
     ? `budget: auto (${fixedWorkers ? `${fixedWorkers} workers` : `up to ${DEFAULTS.maxAutoWorkers} workers`}, ${roundLabel(rounds)})`
     : `budget: ${budget.mode} (${budget.workers} worker${budget.workers === 1 ? '' : 's'}, ${roundLabel(budget.rounds)})`;
-  const noRetrievalCount = round1.filter(isNoRetrieval).length;
-  const noRetrievalNote = ` · no-retrieval: ${noRetrievalCount}/${round1.length} (${round1.length ? Math.round(noRetrievalCount * 100 / round1.length) : 0}%)`;
+  const noRetrievalCount = allReports.filter(isNoRetrieval).length;
+  const noRetrievalNote = ` · no-retrieval: ${noRetrievalCount}/${allReports.length} (${allReports.length ? Math.round(noRetrievalCount * 100 / allReports.length) : 0}%)`;
   const footer =
     `\n\n---\n_swarm-search · mode: ${mode} · workers: ${round1.length} (${plannedBy}; ${useful1.length} useful, ${failed1.length} failed) · ${budgetNote}` +
     noRetrievalNote +
