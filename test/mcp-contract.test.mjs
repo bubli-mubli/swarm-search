@@ -148,18 +148,19 @@ test('MCP contract: tools/list stays compatible with the saved schema', async (t
 });
 
 test('MCP contract: breaking edits are reported by parameter name, optional additions pass', async (t) => {
-  const real = contractOf(await listTools());
+  // Примеры строятся от эталона, а не от живой схемы: совместимая правка src не должна менять их исход.
+  const { properties } = saved.swarm_search;
   const breaksAfter = (edit) => {
-    const copy = structuredClone(real);
+    const copy = structuredClone(saved);
     edit(copy.swarm_search);
-    return contractBreaks(real, copy);
+    return contractBreaks(saved, copy);
   };
-  for (const param of Object.keys(real.swarm_search.properties)) {
+  for (const [param, { type }] of Object.entries(properties)) {
     await t.test(`${param}: removal and type change`, () => {
       assert.deepEqual(breaksAfter((tool) => { delete tool.properties[param]; }), [`swarm_search.${param}: parameter removed`]);
-      const { type } = real.swarm_search.properties[param];
-      assert.deepEqual(breaksAfter((tool) => { tool.properties[param].type = 'boolean'; }),
-        [`swarm_search.${param}: type changed from "${type}" to "boolean"`]);
+      const otherType = type === 'boolean' ? 'string' : 'boolean';
+      assert.deepEqual(breaksAfter((tool) => { tool.properties[param].type = otherType; }),
+        [`swarm_search.${param}: type changed from "${type}" to "${otherType}"`]);
     });
   }
   await t.test('required parameters', () => {
@@ -168,17 +169,21 @@ test('MCP contract: breaking edits are reported by parameter name, optional addi
     assert.deepEqual(breaksAfter((tool) => { tool.required.push('mode'); }), ['swarm_search.mode: parameter became required']);
   });
   await t.test('narrowed values', () => {
-    assert.deepEqual(breaksAfter((tool) => { tool.properties.mode.enum = ['auto', 'web', 'files']; }),
-      ['swarm_search.mode: enum values removed: serp']);
-    assert.deepEqual(breaksAfter((tool) => { tool.properties.workers.maximum = 2; }), ['swarm_search.workers: maximum changed from 12 to 2']);
+    assert.deepEqual(breaksAfter((tool) => { tool.properties.mode.enum.pop(); }),
+      [`swarm_search.mode: enum values removed: ${properties.mode.enum.at(-1)}`]);
+    const { maximum } = properties.workers;
+    assert.deepEqual(breaksAfter((tool) => { tool.properties.workers.maximum -= 1; }),
+      [`swarm_search.workers: maximum changed from ${maximum} to ${maximum - 1}`]);
     assert.deepEqual(breaksAfter((tool) => { tool.properties.paths.items.type = 'object'; }),
       ['swarm_search.paths[]: type changed from "string" to "object"']);
     assert.deepEqual(breaksAfter((tool) => { tool.properties.query.enum = ['only']; }),
       ['swarm_search.query: enum changed from none to ["only"]']);
   });
   await t.test('compatible edits', () => {
-    assert.deepEqual(breaksAfter((tool) => { tool.properties.added = { type: 'string' }; }), []);
-    assert.deepEqual(breaksAfter((tool) => { tool.properties.mode.enum.push('extra'); tool.properties.workers.maximum = 99; }), []);
+    for (const type of ['boolean', 'string', 'number', 'array']) {
+      assert.deepEqual(breaksAfter((tool) => { tool.properties.added = { type }; }), [], type);
+    }
+    assert.deepEqual(breaksAfter((tool) => { tool.properties.mode.enum.push('extra'); tool.properties.workers.maximum += 1; }), []);
   });
 });
 
