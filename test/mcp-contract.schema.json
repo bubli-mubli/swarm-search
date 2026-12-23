@@ -1,0 +1,96 @@
+{
+  "swarm_search": {
+    "type": "object",
+    "properties": {
+      "query": {
+        "type": "string"
+      },
+      "mode": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "web",
+          "files",
+          "serp"
+        ]
+      },
+      "top_n": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      },
+      "region": {
+        "type": "string"
+      },
+      "paths": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "workers": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 12
+      },
+      "rounds": {
+        "type": "integer",
+        "enum": [
+          1,
+          2
+        ]
+      },
+      "budget": {
+        "type": "string",
+        "enum": [
+          "fast",
+          "deep",
+          "extended"
+        ]
+      },
+      "round2": {
+        "type": "string",
+        "enum": [
+          "gaps",
+          "critique"
+        ]
+      },
+      "provider": {
+        "type": "string"
+      },
+      "model": {
+        "type": "string"
+      },
+      "synth_provider": {
+        "type": "string"
+      },
+      "synth_model": {
+        "type": "string"
+      },
+      "angles": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "language": {
+        "type": "string"
+      },
+      "rank": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "on",
+          "off"
+        ]
+      }
+    },
+    "required": [
+      "query"
+    ]
+  },
+  "swarm_providers": {
+    "type": "object",
+    "properties": {}
+  }
+}
