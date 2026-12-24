@@ -38,7 +38,8 @@ export function workerSourceResult(result) {
 
 export function workerSourceResults(report) {
   const urls = [...new Set(report.facts.map(f => f.source_url).filter(Boolean))];
-  if (!urls.length) return [{ source_url: null, ...report.sourceResult }];
+  const emptyAnswer = report.sourceResult.status === 'ok_empty' && !report.facts.some(f => f.status === 'unavailable');
+  if (!urls.length || emptyAnswer) return [{ source_url: null, ...report.sourceResult }];
   return urls.map(source_url => {
     if (FAILURE_STATUSES.has(report.sourceResult.status)) return { source_url, ...report.sourceResult };
     const failed = report.facts.find(f => f.source_url === source_url && f.status === 'unavailable');

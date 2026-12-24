@@ -6,6 +6,8 @@ import { randomBytes } from 'node:crypto';
 import { access, constants } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { verifyWorkerSources, sourceEvidence, stripVerification, verificationMark } from './web-verification.mjs';
+import { hasAnswerContent } from './answer-content.mjs';
+import { needsPageReading, readsPages, pageReadingResult, pageReadingNote } from './page-reading.mjs';
 import { responseFormat, extractRefs } from './response-format.mjs';
 export { extractRefs } from './response-format.mjs';
 import { workerSources } from './web-sources.mjs';
@@ -501,7 +503,9 @@ export function usageLine(u) {
   return line;
 }
 
-const isUseful = (r) => r.ok && r.sourceResult?.status !== 'ok_empty' && r.text.trim() && !/^NOTHING RELEVANT\.?$/i.test(r.text.trim());
+const isUseful = (r) => r.ok && r.sourceResult?.status !== 'ok_empty' && hasAnswerContent(r.text);
+// NOTHING RELEVANT в files — предписанный ответ по шарду без совпадений, а не сбой; остальные пустые ответы — неудача.
+const isEmptyAnswer = (r, mode) => r.ok && !isUseful(r) && !(mode === 'files' && /^NOTHING RELEVANT\.?$/i.test(r.text.trim()));
 
 // Падение, которое стоит повторить на другом провайдере: 402/429/5xx, таймаут, лимиты и квоты CLI.
 export function isRetryable(err, outcome = sourceFailure(err)) {
@@ -949,8 +953,22 @@ export async function swarmSearch(opts) {
     slots = sandboxed;
   }
   if (mode === 'serp') return serpSearch({ query, ...serpRequest, slots, signal, timeoutMs });
-  const slotIndex = index => automatic ? 0 : index % slots.length;
-  const pick = index => slots[slotIndex(index)];
+  // Вопрос про страницу или дословную цитату достаётся воркерам с чтением страниц; план и синтез остаются на прежнем слоте.
+  const readingRequired = mode === 'web' && needsPageReading([query, ...(Array.isArray(opts.angles) ? opts.angles : [])]);
+  let workerSlots = slots;
+  if (readingRequired) {
+    let readers = slots.filter(readsPages);
+    // Заданный пользователем набор (provider или SWARM_PROVIDER) не расширяем.
+    if (!readers.length && automatic && ['', 'auto'].includes((process.env.SWARM_PROVIDER || '').trim())) {
+      readers = (await detectAvailable({ mode, kind: 'cli' })).map(provider => ({ provider, model: provider.defaultModel }))
+        .filter(slot => readsPages(slot) && (!opts.remote || !slot.provider.localFiles)).slice(0, 1);
+    }
+    if (readers.length) workerSlots = automatic ? [...readers, ...slots.filter(slot => !readsPages(slot))] : readers;
+    progress(readers.length ? `page reading required: workers start on ${readers.map(slot => slot.provider.id).join(', ')}`
+      : `page reading required: ${slots.map(slot => slot.provider.id).join(', ')} cannot open pages`);
+  }
+  const slotIndex = index => automatic ? 0 : index % workerSlots.length;
+  const pick = index => workerSlots[slotIndex(index)];
 
   const synthAutomatic = opts.synthProvider ? ['', 'auto'].includes(opts.synthProvider.trim()) : automatic;
   const synthPool = opts.synthProvider
@@ -1177,8 +1195,9 @@ export async function swarmSearch(opts) {
       const slot = pick(i);
       const workerJob = { ...job, sourceCapabilities: true };
       const index = slotIndex(i);
+      const others = [...workerSlots.slice(index + 1), ...workerSlots.slice(0, index), ...slots.filter(s => !workerSlots.includes(s))];
       const modelFallbacks = workerModelList
-        ? [...slots.slice(index + 1), ...slots.slice(0, index)].filter(candidate => candidate.explicitModel)
+        ? others.filter(candidate => candidate.explicitModel)
         : [];
       if (mode === 'files') {
         const res = await call(slot, workerJob, `${stage} worker ${i + 1}`, { modelFallbacks });
@@ -1188,8 +1207,8 @@ export async function swarmSearch(opts) {
         return { ...checked, retriedFrom: slot.provider.id };
       }
       // Фейловер: один повтор на следующем слоте пула с другим провайдером.
-      const alt = slots.map((_, k) => slots[(i + 1 + k) % slots.length]).find((s) => s.provider.id !== slot.provider.id);
-      const res = await complete(automatic ? slots : [slot, ...(alt ? [alt] : [])],
+      const alt = others.find((s) => s.provider.id !== slot.provider.id);
+      const res = await complete(automatic ? workerSlots : [slot, ...(alt ? [alt] : [])],
         workerJob, `${stage} worker ${i + 1}`, true, { modelFallbacks });
       const sourced = workerSources(res);
       const workerStatus = ['ok', 'ok_empty'].includes(res.sourceResult.status) ? res.status : 'unavailable';
@@ -1234,7 +1253,8 @@ export async function swarmSearch(opts) {
         ...(ok && mode === 'web' ? { sources: value.sources, retrievedSources: value.retrievedSources, sourceIssues: value.sourceIssues } : {}),
         ...(ok && value.retriedFrom ? { retriedFrom: value.retriedFrom } : {}),
       };
-      if (report.ok && report.sourceResult.status === 'ok' && !report.facts.length) {
+      if (report.ok && report.sourceResult.status === 'ok' &&
+        (!report.facts.length || (!hasAnswerContent(report.text) && !report.facts.some(f => f.status === 'unavailable')))) {
         report.sourceResult = { status: 'ok_empty' };
         if (lastAttempt) lastAttempt.sourceResult = report.sourceResult;
       }
@@ -1338,6 +1358,8 @@ export async function swarmSearch(opts) {
   const round1 = await runJobs(jobs, concurrency, 'round 1');
   const useful1 = round1.filter(isUseful);
   const failed1 = round1.filter((r) => !r.ok);
+  const empty1 = round1.filter((r) => isEmptyAnswer(r, mode));
+  const unanswered1 = failed1.length + empty1.length;
   if (!useful1.length && !round1.some(r => r.ok && (r.status === 'unavailable' || r.sourceResult.status === 'ok_empty'))) {
     const errors = failed1.map((r) => {
       const attempts = r.sourceAttempts?.map(formatSourceAttempt).join('; ');
@@ -1545,6 +1567,8 @@ export async function swarmSearch(opts) {
       (answer ? `${answer}\n\n` : '') +
       rawWorkerReports(allReports, mode, russian);
   }
+  const pageReading = readingRequired ? pageReadingResult(allReports, byId, workerSlots.some(readsPages)) : null;
+  if (pageReading) answer = pageReadingNote(pageReading, russian) + answer;
   if (insufficientCoverage || synthesisFailure || synthesisAbstained) {
     const coverage = `${useful1.length}/${round1.length}`;
     const coverageNote = insufficientCoverage
@@ -1552,7 +1576,7 @@ export async function swarmSearch(opts) {
         : `Insufficient coverage (useful reports: ${coverage}).\n\n`) : '';
     const abstentionNote = synthesisAbstained
       ? (russian ? 'По отчётам нельзя ответить на вопрос.\n\n' : 'The reports do not support an answer.\n\n') : '';
-    answer = `${noAnswerLine(failed1.length, round1.length, russian)}\n\n${coverageNote}${abstentionNote}${answer}`;
+    answer = `${noAnswerLine(unanswered1, round1.length, russian)}\n\n${coverageNote}${abstentionNote}${answer}`;
   }
 
   const filesTotal = mode === 'files' ? filesContext.total : 0;
@@ -1593,7 +1617,7 @@ export async function swarmSearch(opts) {
   const noRetrievalCount = allReports.filter(isNoRetrieval).length;
   const noRetrievalNote = ` · no-retrieval: ${noRetrievalCount}/${allReports.length} (${allReports.length ? Math.round(noRetrievalCount * 100 / allReports.length) : 0}%)`;
   const footer =
-    `\n\n---\n_swarm-search · mode: ${mode} · workers: ${round1.length} (${plannedBy}; ${useful1.length} useful, ${failed1.length} failed) · ${budgetNote}` +
+    `\n\n---\n_swarm-search · mode: ${mode} · workers: ${round1.length} (${plannedBy}; ${useful1.length} useful, ${unanswered1} failed${empty1.length ? `, incl. ${empty1.length} empty` : ''}) · ${budgetNote}` +
     noRetrievalNote +
     (rounds === 2 ? ` · round 2: ${round2Note}` : '') +
     (retried ? ` · retried ${retried}` : '') +
@@ -1637,6 +1661,7 @@ export async function swarmSearch(opts) {
       sourceSummary,
       sourceCapabilities,
       uncoveredCapabilities,
+      ...(pageReading ? { pageReading } : {}),
       unavailableSources: missingSources,
       round2,
       retractions,

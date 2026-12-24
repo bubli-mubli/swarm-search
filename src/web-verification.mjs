@@ -13,7 +13,7 @@ const SOFT_404_MIN_TEXT_LENGTH = 1500;
 const SOFT_404_MARKERS = /\b404\b|not[\s-]+found|страниц[а-яё]*\s+не\s+найден[а-яё]*/iu;
 
 export function stripVerification(text) {
-  return String(text || '').replace(/\bVERIFIED\s*=\s*(?:yes|no|unverified)\b(?:\s*\([^\n)]*\))?/gi,
+  return String(text || '').replace(/\bVERIFIED[*_`\s]*(?:[=:][*_`\s]*(?:yes|true)|=\s*(?:no|unverified))\b(?:\s*\([^\n)]*\))?/gi,
     'VERIFIED=unverified (no_fetch)');
 }
 
@@ -40,7 +40,8 @@ function titleText(body) {
 
 function pageFingerprint(body) {
   return {
-    body: pageText(body), title: titleText(body), bytes: Buffer.byteLength(body),
+    // The title alone is what search results show; a quote must come from the page content.
+    body: pageText(body), content: pageText(body.replace(/<title\b[^>]*>[\s\S]*?<\/title\s*>/gi, ' ')), title: titleText(body), bytes: Buffer.byteLength(body),
     document: /<(?:html|head|title|body)\b/i.test(body),
   };
 }
@@ -51,6 +52,17 @@ function isSuspiciousPage(url, page) {
   const redirected = finalUrl.pathname === '/' || finalUrl.pathname !== requestedUrl.pathname;
   return (page.document && (redirected || page.body.length < SOFT_404_MIN_TEXT_LENGTH)) ||
     SOFT_404_MARKERS.test(page.title) || SOFT_404_MARKERS.test(page.body);
+}
+
+// A redirect to the home or login page means the cited page itself was never opened; renamed articles stay valid.
+function openedElsewhere(url, page) {
+  const place = (address) => {
+    const { pathname } = new URL(address);
+    if (/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/?)?$/i.test(pathname)) return 'home';
+    return /\/(?:log-?in|sign-?in)\/?$/i.test(pathname) ? 'login' : 'page';
+  };
+  const target = place(page.final_url || url);
+  return target !== 'page' && target !== place(url);
 }
 
 function hashShingle(shingle) {
@@ -185,7 +197,11 @@ export async function verifyWorkerSources(text, {
               evidence.reason = page.reason || `http_${page.status}`;
               evidence.source_status = 'unavailable';
             }
-            else if (!page.body.includes(normalize(quote))) evidence.reason = 'quote_not_found';
+            else if (openedElsewhere(url, page)) {
+              evidence.reason = 'redirected_elsewhere';
+              evidence.source_status = 'unavailable';
+            }
+            else if (!page.content.includes(normalize(quote))) evidence.reason = 'quote_not_found';
             else {
               const baseline = isSuspiciousPage(url, page)
                 ? await missingPageBaseline(page.final_url, soft404Cache, controller.signal) : null;
