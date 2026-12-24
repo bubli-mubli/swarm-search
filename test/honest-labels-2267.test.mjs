@@ -4,7 +4,7 @@ import { promises as dns } from 'node:dns';
 import { swarmSearch } from '../src/swarm.mjs';
 import { byId } from '../src/providers/index.mjs';
 import { ProviderError } from '../src/providers/base.mjs';
-import { mockAvailable } from './helpers.mjs';
+import { mockAvailable, setEnv } from './helpers.mjs';
 
 const url = 'https://help.example/articles/limits';
 const quoted = `## Findings\n- Limit (${url}) — Quote: "Ten messages"\n## Uncertain\n- none`;
@@ -151,3 +151,83 @@ for (const claim of ['VERIFIED=yes', 'VERIFIED: yes', '**VERIFIED**=yes', 'VERIF
     assert.deepEqual(fx.opened, []);
   });
 }
+
+// Auto selection with the real registry; only the model calls are replaced.
+function sources(t, ids, { broken = [] } = {}) {
+  mockAvailable(t, ids);
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('offline'); });
+  t.mock.method(dns, 'lookup', async () => { throw new Error('offline'); });
+  const workers = [];
+  for (const id of ids) {
+    t.mock.method(byId[id], 'complete', async (request) => {
+      if (!isWorker(request)) return { text: 'NO ANSWER' };
+      workers.push(id);
+      if (broken.includes(id)) throw new ProviderError(`${id}: down`, { status: 503 });
+      return { text: `- Limit is ten messages (${url})` };
+    });
+  }
+  return workers;
+}
+const chain = ['arcodex-cli', 'agy-cli', 'claude-cli'];
+
+for (const query of ['Приведи дословную цитату о лимите ChatGPT', 'Нужны точные фрагменты официальных страниц',
+  'Открой страницу справки и скажи лимит', 'Give the exact quote about the limit', 'Read the page and report the limit',
+  `What does ${url} say?`]) {
+  test(`2267.3: a source that reads pages is chosen for: ${query}`, async (t) => {
+    const workers = sources(t, chain);
+    const { markdown, report } = await swarmSearch({ query, angles: ['a'] });
+    assert.deepEqual(workers, ['agy-cli']);
+    assert.deepEqual(report.pageReading, { required: true, status: 'ok', readers: ['agy-cli'], nonReaders: [] });
+    assert.doesNotMatch(markdown, /не умеет открывать|cannot open pages/);
+  });
+}
+
+for (const query of ['Какой лимит у ChatGPT?', 'What is the stock quote of ACME?', 'How to cite a source?']) {
+  test(`2267.3: an ordinary question keeps the usual order: ${query}`, async (t) => {
+    const workers = sources(t, chain);
+    const { report } = await swarmSearch({ query, angles: ['a'] });
+    assert.deepEqual(workers, ['arcodex-cli']);
+    assert.equal(report.pageReading, undefined);
+  });
+}
+
+test('2267.3: without a reading source the result says so', async (t) => {
+  sources(t, ['arcodex-cli']);
+  const { markdown, report } = await swarmSearch({ query: 'Приведи дословную цитату о лимите', angles: ['a'] });
+  assert.match(markdown, /источника с чтением страниц нет.*arcodex-cli/u);
+  assert.equal(report.pageReading.status, 'unavailable');
+});
+
+test('2267.3: an explicitly chosen source is kept and its limitation is stated', async (t) => {
+  const workers = sources(t, ['openai', 'claude-cli']);
+  const { markdown } = await swarmSearch({ query: 'Give a verbatim quote about the limit', provider: 'openai', angles: ['a'] });
+  assert.deepEqual(workers, ['openai']);
+  assert.match(markdown, /no selected source can open pages.*openai/);
+});
+
+test('2267.3: an explicit list gives every worker to its reading source', async (t) => {
+  const workers = sources(t, ['openai', 'claude-cli']);
+  await swarmSearch({ query: 'Give a verbatim quote', provider: 'openai,claude-cli', angles: ['a', 'b'] });
+  assert.deepEqual(workers, ['claude-cli', 'claude-cli']);
+});
+
+test('2267.3: SWARM_PROVIDER is respected, nothing outside it is started', async (t) => {
+  const workers = sources(t, ['openai', 'claude-cli']);
+  setEnv(t, { SWARM_PROVIDER: 'openai' });
+  await swarmSearch({ query: 'Give a verbatim quote', angles: ['a'] });
+  assert.deepEqual(workers, ['openai']);
+});
+
+test('2267.3: auto selection finds a reading source outside the first slot', async (t) => {
+  const workers = sources(t, ['codex-cli', 'agy-cli']);
+  await swarmSearch({ query: 'Give a verbatim quote', angles: ['a'] });
+  assert.deepEqual(workers, ['agy-cli']);
+});
+
+test('2267.3: a fallback to a search-only source after a reader failure is stated', async (t) => {
+  const workers = sources(t, ['arcodex-cli', 'agy-cli'], { broken: ['agy-cli'] });
+  const { markdown, report } = await swarmSearch({ query: 'Приведи дословную цитату', angles: ['a'] });
+  assert.deepEqual(workers, ['agy-cli', 'arcodex-cli']);
+  assert.match(markdown, /источник с чтением страниц не дал ответа.*arcodex-cli/u);
+  assert.equal(report.pageReading.status, 'failed');
+});

@@ -7,6 +7,7 @@ import { access, constants } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { verifyWorkerSources, sourceEvidence, stripVerification, verificationMark } from './web-verification.mjs';
 import { hasAnswerContent } from './answer-content.mjs';
+import { needsPageReading, readsPages, pageReadingResult, pageReadingNote } from './page-reading.mjs';
 import { responseFormat, extractRefs } from './response-format.mjs';
 export { extractRefs } from './response-format.mjs';
 import { workerSources } from './web-sources.mjs';
@@ -952,8 +953,22 @@ export async function swarmSearch(opts) {
     slots = sandboxed;
   }
   if (mode === 'serp') return serpSearch({ query, ...serpRequest, slots, signal, timeoutMs });
-  const slotIndex = index => automatic ? 0 : index % slots.length;
-  const pick = index => slots[slotIndex(index)];
+  // Вопрос про страницу или дословную цитату достаётся воркерам с чтением страниц; план и синтез остаются на прежнем слоте.
+  const readingRequired = mode === 'web' && needsPageReading([query, ...(Array.isArray(opts.angles) ? opts.angles : [])]);
+  let workerSlots = slots;
+  if (readingRequired) {
+    let readers = slots.filter(readsPages);
+    // Заданный пользователем набор (provider или SWARM_PROVIDER) не расширяем.
+    if (!readers.length && automatic && ['', 'auto'].includes((process.env.SWARM_PROVIDER || '').trim())) {
+      readers = (await detectAvailable({ mode, kind: 'cli' })).map(provider => ({ provider, model: provider.defaultModel }))
+        .filter(slot => readsPages(slot) && (!opts.remote || !slot.provider.localFiles)).slice(0, 1);
+    }
+    if (readers.length) workerSlots = automatic ? [...readers, ...slots.filter(slot => !readsPages(slot))] : readers;
+    progress(readers.length ? `page reading required: workers start on ${readers.map(slot => slot.provider.id).join(', ')}`
+      : `page reading required: ${slots.map(slot => slot.provider.id).join(', ')} cannot open pages`);
+  }
+  const slotIndex = index => automatic ? 0 : index % workerSlots.length;
+  const pick = index => workerSlots[slotIndex(index)];
 
   const synthAutomatic = opts.synthProvider ? ['', 'auto'].includes(opts.synthProvider.trim()) : automatic;
   const synthPool = opts.synthProvider
@@ -1180,8 +1195,9 @@ export async function swarmSearch(opts) {
       const slot = pick(i);
       const workerJob = { ...job, sourceCapabilities: true };
       const index = slotIndex(i);
+      const others = [...workerSlots.slice(index + 1), ...workerSlots.slice(0, index), ...slots.filter(s => !workerSlots.includes(s))];
       const modelFallbacks = workerModelList
-        ? [...slots.slice(index + 1), ...slots.slice(0, index)].filter(candidate => candidate.explicitModel)
+        ? others.filter(candidate => candidate.explicitModel)
         : [];
       if (mode === 'files') {
         const res = await call(slot, workerJob, `${stage} worker ${i + 1}`, { modelFallbacks });
@@ -1191,8 +1207,8 @@ export async function swarmSearch(opts) {
         return { ...checked, retriedFrom: slot.provider.id };
       }
       // Фейловер: один повтор на следующем слоте пула с другим провайдером.
-      const alt = slots.map((_, k) => slots[(i + 1 + k) % slots.length]).find((s) => s.provider.id !== slot.provider.id);
-      const res = await complete(automatic ? slots : [slot, ...(alt ? [alt] : [])],
+      const alt = others.find((s) => s.provider.id !== slot.provider.id);
+      const res = await complete(automatic ? workerSlots : [slot, ...(alt ? [alt] : [])],
         workerJob, `${stage} worker ${i + 1}`, true, { modelFallbacks });
       const sourced = workerSources(res);
       const workerStatus = ['ok', 'ok_empty'].includes(res.sourceResult.status) ? res.status : 'unavailable';
@@ -1551,6 +1567,8 @@ export async function swarmSearch(opts) {
       (answer ? `${answer}\n\n` : '') +
       rawWorkerReports(allReports, mode, russian);
   }
+  const pageReading = readingRequired ? pageReadingResult(allReports, byId, workerSlots.some(readsPages)) : null;
+  if (pageReading) answer = pageReadingNote(pageReading, russian) + answer;
   if (insufficientCoverage || synthesisFailure || synthesisAbstained) {
     const coverage = `${useful1.length}/${round1.length}`;
     const coverageNote = insufficientCoverage
@@ -1643,6 +1661,7 @@ export async function swarmSearch(opts) {
       sourceSummary,
       sourceCapabilities,
       uncoveredCapabilities,
+      ...(pageReading ? { pageReading } : {}),
       unavailableSources: missingSources,
       round2,
       retractions,
