@@ -89,3 +89,65 @@ test("2267.1: Vera's case 1, four empty reports and a failed synthesis", async (
   assert.match(markdown.split('\n')[0], /workers failed: 4\/4/);
   assert.equal(report.usage.usefulAnswers, 0);
 });
+
+const html = (body, address = url) => {
+  const response = new Response(body, { headers: { 'content-type': 'text/html' } });
+  Object.defineProperty(response, 'url', { value: address });
+  return response;
+};
+const probe = (source) => source.includes('/.swarm-search-missing-') && new Response('nothing here', { status: 404 });
+
+async function check(t, page, reply = quoted) {
+  const fx = fixture(t, { replies: [{ text: reply, sources: [{ url }] }], synthesis: cited,
+    page: page && (source => probe(source) || page(source)) });
+  return { ...await fx.run(), opened: fx.opened };
+}
+
+test('2267.2: a page that was opened and contains the quote is verified', async (t) => {
+  const { markdown, report } = await check(t, () => html('<html><body><p>Ten messages</p></body></html>'));
+  assert.match(markdown, /VERIFIED=yes/);
+  assert.equal(report.sourceCheck.verified, 1);
+});
+
+test('2267.2: a redirect to the renamed article still counts as opening the page', async (t) => {
+  const { report } = await check(t, () => html('<html><body><p>Ten messages</p></body></html>', `${url}-and-quotas`));
+  assert.equal(report.sourceCheck.verified, 1);
+});
+
+for (const [name, page] of Object.entries({
+  'HTTP 503': () => new Response('Ten messages', { status: 503 }),
+  'network error': () => { throw new TypeError('fetch failed'); },
+})) {
+  test(`2267.2: ${name} does not verify the page`, async (t) => {
+    const { markdown, report } = await check(t, page);
+    assert.doesNotMatch(markdown, /VERIFIED\W*yes/i);
+    assert.equal(report.sourceCheck.verified, 0);
+  });
+}
+
+test('2267.2: a quote found only in the title of an unrendered page is not verified', async (t) => {
+  const { markdown, report } = await check(t, () =>
+    html('<html><head><title>Ten messages</title></head><body><div id="root"></div></body></html>'));
+  assert.doesNotMatch(markdown, /VERIFIED\W*yes/i);
+  assert.equal(report.workers[0].sourceVerification[0].reason, 'quote_not_found');
+});
+
+for (const address of ['https://help.example/', 'https://help.example/en', 'https://auth.example/log-in?next=limits']) {
+  test(`2267.2: a page replaced by ${address} was not opened`, async (t) => {
+    const { markdown, report } = await check(t, () => html('<html><body><p>Ten messages</p></body></html>', address));
+    assert.doesNotMatch(markdown, /VERIFIED\W*yes/i);
+    assert.equal(report.sourceCheck.verified, 0);
+    assert.equal(report.workers[0].sourceVerification[0].reason, 'redirected_elsewhere');
+  });
+}
+
+for (const claim of ['VERIFIED=yes', 'VERIFIED: yes', '**VERIFIED**=yes', 'VERIFIED = **yes**', 'VERIFIED=true']) {
+  test(`2267.2: the model's own "${claim}" on a search-result address is dropped, even in raw reports`, async (t) => {
+    const fx = fixture(t, { replies: [{ text: `## Findings\n- Limit (${url}) ${claim}`, sources: [{ url }] }],
+      synthesis: new ProviderError('down') });
+    const { markdown, report } = await fx.run();
+    assert.doesNotMatch(markdown + report.workers[0].text, /VERIFIED\W*(?:yes|true)/i);
+    assert.match(markdown, /VERIFIED=unverified \(no_fetch\)/);
+    assert.deepEqual(fx.opened, []);
+  });
+}
