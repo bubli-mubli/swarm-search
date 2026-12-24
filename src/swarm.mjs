@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { access, constants } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { verifyWorkerSources, sourceEvidence, stripVerification, verificationMark } from './web-verification.mjs';
+import { hasAnswerContent } from './answer-content.mjs';
 import { responseFormat, extractRefs } from './response-format.mjs';
 export { extractRefs } from './response-format.mjs';
 import { workerSources } from './web-sources.mjs';
@@ -501,7 +502,9 @@ export function usageLine(u) {
   return line;
 }
 
-const isUseful = (r) => r.ok && r.sourceResult?.status !== 'ok_empty' && r.text.trim() && !/^NOTHING RELEVANT\.?$/i.test(r.text.trim());
+const isUseful = (r) => r.ok && r.sourceResult?.status !== 'ok_empty' && hasAnswerContent(r.text);
+// NOTHING RELEVANT в files — предписанный ответ по шарду без совпадений, а не сбой; остальные пустые ответы — неудача.
+const isEmptyAnswer = (r, mode) => r.ok && !isUseful(r) && !(mode === 'files' && /^NOTHING RELEVANT\.?$/i.test(r.text.trim()));
 
 // Падение, которое стоит повторить на другом провайдере: 402/429/5xx, таймаут, лимиты и квоты CLI.
 export function isRetryable(err, outcome = sourceFailure(err)) {
@@ -1234,7 +1237,8 @@ export async function swarmSearch(opts) {
         ...(ok && mode === 'web' ? { sources: value.sources, retrievedSources: value.retrievedSources, sourceIssues: value.sourceIssues } : {}),
         ...(ok && value.retriedFrom ? { retriedFrom: value.retriedFrom } : {}),
       };
-      if (report.ok && report.sourceResult.status === 'ok' && !report.facts.length) {
+      if (report.ok && report.sourceResult.status === 'ok' &&
+        (!report.facts.length || (!hasAnswerContent(report.text) && !report.facts.some(f => f.status === 'unavailable')))) {
         report.sourceResult = { status: 'ok_empty' };
         if (lastAttempt) lastAttempt.sourceResult = report.sourceResult;
       }
@@ -1338,6 +1342,8 @@ export async function swarmSearch(opts) {
   const round1 = await runJobs(jobs, concurrency, 'round 1');
   const useful1 = round1.filter(isUseful);
   const failed1 = round1.filter((r) => !r.ok);
+  const empty1 = round1.filter((r) => isEmptyAnswer(r, mode));
+  const unanswered1 = failed1.length + empty1.length;
   if (!useful1.length && !round1.some(r => r.ok && (r.status === 'unavailable' || r.sourceResult.status === 'ok_empty'))) {
     const errors = failed1.map((r) => {
       const attempts = r.sourceAttempts?.map(formatSourceAttempt).join('; ');
@@ -1552,7 +1558,7 @@ export async function swarmSearch(opts) {
         : `Insufficient coverage (useful reports: ${coverage}).\n\n`) : '';
     const abstentionNote = synthesisAbstained
       ? (russian ? 'По отчётам нельзя ответить на вопрос.\n\n' : 'The reports do not support an answer.\n\n') : '';
-    answer = `${noAnswerLine(failed1.length, round1.length, russian)}\n\n${coverageNote}${abstentionNote}${answer}`;
+    answer = `${noAnswerLine(unanswered1, round1.length, russian)}\n\n${coverageNote}${abstentionNote}${answer}`;
   }
 
   const filesTotal = mode === 'files' ? filesContext.total : 0;
@@ -1593,7 +1599,7 @@ export async function swarmSearch(opts) {
   const noRetrievalCount = allReports.filter(isNoRetrieval).length;
   const noRetrievalNote = ` · no-retrieval: ${noRetrievalCount}/${allReports.length} (${allReports.length ? Math.round(noRetrievalCount * 100 / allReports.length) : 0}%)`;
   const footer =
-    `\n\n---\n_swarm-search · mode: ${mode} · workers: ${round1.length} (${plannedBy}; ${useful1.length} useful, ${failed1.length} failed) · ${budgetNote}` +
+    `\n\n---\n_swarm-search · mode: ${mode} · workers: ${round1.length} (${plannedBy}; ${useful1.length} useful, ${unanswered1} failed${empty1.length ? `, incl. ${empty1.length} empty` : ''}) · ${budgetNote}` +
     noRetrievalNote +
     (rounds === 2 ? ` · round 2: ${round2Note}` : '') +
     (retried ? ` · retried ${retried}` : '') +
