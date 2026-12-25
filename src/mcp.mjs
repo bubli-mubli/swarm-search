@@ -128,7 +128,11 @@ export async function callTool(name, args = {}, { onProgress, signal, remote = f
       filesRoots: remote ? filesRoots : undefined,
       remote,
     });
-    return { content: [{ type: 'text', text: UNTRUSTED_NOTE + markdown }], structuredContent: report };
+    // Пустой или несостоявшийся поиск виден с первой строки: её собирает код, а не воркеры, поэтому она идёт до пометки.
+    const { outcome, message } = report.search ?? {};
+    const text = message && markdown.startsWith(message)
+      ? `${message}\n\n${UNTRUSTED_NOTE}${markdown.slice(message.length).trimStart()}` : UNTRUSTED_NOTE + markdown;
+    return { content: [{ type: 'text', text }], structuredContent: report, ...(outcome === 'failed' ? { isError: true } : {}) };
   }
   throw Object.assign(new Error(`Unknown tool: ${name}`), { code: -32602 });
 }
@@ -207,7 +211,8 @@ export async function handleMessage(msg, session = createSession(), { signal } =
           if (err.code === -32602) return fail(-32602, err.message);
           if (controller.signal.aborted) return fail(-32800, 'Request cancelled');
           // Ошибки выполнения инструмента возвращаем как результат с isError — так требует MCP.
-          return ok({ content: [{ type: 'text', text: `swarm_search failed: ${err.message}` }], isError: true });
+          return ok({ content: [{ type: 'text', text: `swarm_search failed: ${err.message}` }], isError: true,
+            ...(err.search ? { _meta: { search: err.search } } : {}) });
         } finally {
           session.inflight.delete(id);
           signal?.removeEventListener('abort', onExternalAbort);

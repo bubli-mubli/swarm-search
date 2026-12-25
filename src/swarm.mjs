@@ -4,6 +4,7 @@ import { withFilesSandbox } from './providers/base.mjs';
 import { collectFiles, assertPathsAllowed, buildShards, rankFiles } from './corpus.mjs';
 import { randomBytes } from 'node:crypto';
 import { access, constants } from 'node:fs/promises';
+import { relative, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { verifyWorkerSources, sourceEvidence, stripVerification, verificationMark } from './web-verification.mjs';
 import { hasAnswerContent } from './answer-content.mjs';
@@ -15,6 +16,7 @@ import { sourceStatus, synthesisReportText, reportProvenance, unavailableSources
   sourceFailure, sourceOutcomeReason, workerSourceResult, workerSourceResults, sourceOutcomes, summarizeSources, sourceOutcomesNote } from './source-provenance.mjs';
 import { serpOptions, serpSearch } from './serp.mjs';
 import { markUntrustedSynthesis } from './output-provenance.mjs';
+import { searchHeadline, pathIssues } from './search-outcome.mjs';
 
 export const DEFAULTS = {
   // null = auto: число воркеров решает планировщик по сложности вопроса.
@@ -505,7 +507,8 @@ export function usageLine(u) {
 
 const isUseful = (r) => r.ok && r.sourceResult?.status !== 'ok_empty' && hasAnswerContent(r.text);
 // NOTHING RELEVANT в files — предписанный ответ по шарду без совпадений, а не сбой; остальные пустые ответы — неудача.
-const isEmptyAnswer = (r, mode) => r.ok && !isUseful(r) && !(mode === 'files' && /^NOTHING RELEVANT\.?$/i.test(r.text.trim()));
+const isNothingRelevant = (r) => r.ok && r.sourceResult?.status === 'ok_empty' && /^NOTHING RELEVANT\.?$/i.test(r.text.trim());
+const isEmptyAnswer = (r, mode) => r.ok && !isUseful(r) && !(mode === 'files' && isNothingRelevant(r));
 
 // Падение, которое стоит повторить на другом провайдере: 402/429/5xx, таймаут, лимиты и квоты CLI.
 export function isRetryable(err, outcome = sourceFailure(err)) {
@@ -861,10 +864,36 @@ function filesResultsLimit(opts) {
  *         rounds, round2, timeoutMs, signal, onProgress, filesRoots, rank, remote, serp, topN, region }
  */
 export async function swarmSearch(opts) {
+  const paths = (opts.paths || []).filter(Boolean);
+  const mode = searchMode(opts, paths);
+  // Итог поиска по коду. При исключении он уходит вызывающему в err.search.
+  const search = mode === 'files'
+    ? { outcome: 'failed', reason: 'not_started', message: null, paths: [], files: [], filesTotal: 0, filesViewed: 0 } : null;
+  try {
+    return await runSwarm(opts, { paths, mode, search });
+  } catch (err) {
+    if (search && err instanceof Error && !opts.signal?.aborted) {
+      const { failed, total } = err.workers ? { failed: err.workers.length, total: err.workers.length } : {};
+      search.message = searchHeadline(search, { failed, total, russian: answersInRussian(opts) });
+      err.message = `${search.message}\n${err.message}`;
+      err.search = search;
+    }
+    throw err;
+  }
+}
+
+const answersInRussian = opts => /^(ru|russian|рус)/i.test(opts.language || '') || /[а-яё]/i.test(String(opts.query || ''));
+
+function searchMode(opts, paths) {
+  const requestedMode = isBudgetMode(opts.mode) ? undefined : opts.mode;
+  return opts.serp ? 'serp' : requestedMode && requestedMode !== 'auto' ? requestedMode : paths.length ? 'files' : 'web';
+}
+
+async function runSwarm(opts, { paths, mode, search }) {
   const started = Date.now();
   const query = String(opts.query || '').trim();
   if (!query) throw new Error('query is required');
-  const russian = /^(ru|russian|рус)/i.test(opts.language || '') || /[а-яё]/i.test(query);
+  const russian = answersInRussian(opts);
 
   const budget = resolveBudget(opts);
   const requestedWorkers = resolveWorkers(opts.workers);
@@ -896,9 +925,6 @@ export async function swarmSearch(opts) {
   const throwIfCancelled = () => {
     if (signal?.aborted) throw new Error('cancelled');
   };
-  const paths = (opts.paths || []).filter(Boolean);
-  const requestedMode = isBudgetMode(opts.mode) ? undefined : opts.mode;
-  const mode = opts.serp ? 'serp' : requestedMode && requestedMode !== 'auto' ? requestedMode : paths.length ? 'files' : 'web';
   const serpRequest = mode === 'serp' ? serpOptions(opts) : null;
   const progress = (msg) => opts.onProgress?.(msg);
 
@@ -1281,23 +1307,28 @@ export async function swarmSearch(opts) {
   let ranking = null;
   let filesContext = null;
   if (mode === 'files') {
-    if (!paths.length) throw new Error('mode=files requires paths');
+    if (!paths.length) {
+      search.reason = 'no_paths';
+      throw new Error('mode=files requires paths');
+    }
     progress(`collecting files from ${paths.join(', ')}`);
-    let files = await collectFiles(paths, { roots: opts.filesRoots });
-    const totalFiles = files.length;
+    let files = await collectFiles(paths, { roots: opts.filesRoots, pathResults: search.paths });
+    const totalFiles = search.filesTotal = files.length;
+    const pinnedFiles = files.filter(f => f.pinned).length;
     const limit = filesResultsLimit(opts);
     // Ранжирование до шардинга: на большом корпусе воркеры читают сначала релевантное, остаток отбрасывается не молча.
     const rank = rankMode(opts.rank ?? DEFAULTS.rank);
     const corpusChars = files.reduce((sum, f) => sum + f.size, 0);
-    if (rank === 'on' || (rank === 'auto' && (files.length > limit || corpusChars > DEFAULTS.rankChars))) {
+    if (rank === 'on' || (rank === 'auto' && (files.length - pinnedFiles > limit || corpusChars > DEFAULTS.rankChars))) {
       const ranked = await rankFiles(files, query, { maxChars: DEFAULTS.rankChars, maxFiles: limit });
       ranking = { mode: rank, total: files.length, kept: ranked.files.length, dropped: ranked.dropped,
         maxChars: DEFAULTS.rankChars, limit };
       files = ranked.files;
       progress(`ranked ${ranking.total} files by relevance: kept ${ranking.kept}, dropped ${ranking.dropped} (limit ${limit}, budget ${DEFAULTS.rankChars} chars)`);
-    } else if (files.length > limit) {
-      files = files.slice(0, limit);
-      progress(`kept the first ${limit} of ${totalFiles} files (ranking is off)`);
+    } else if (files.length - pinnedFiles > limit) {
+      let left = limit;
+      files = files.filter(f => f.pinned || left-- > 0);
+      progress(`kept the first ${files.length} of ${totalFiles} files (ranking is off)`);
     }
     // При фиксированном N корпус делится на N шардов (вызовов воркеров ровно N, пока шард влезает в fixedShardChars);
     // маленький корпус режется мельче, нижняя граница — 8k символов.
@@ -1306,7 +1337,18 @@ export async function swarmSearch(opts) {
       ? Math.max(8_000, Math.min(DEFAULTS.fixedShardChars, Math.ceil(totalChars / fixedWorkers)))
       : DEFAULTS.shardChars;
     shards = await buildShards(files, { maxChars });
-    if (!shards.length) throw new Error('no readable text files found under given paths');
+    const sent = new Set(shards.flatMap(shard => shard.sources));
+    search.files = files.filter(f => sent.has(f.path)).map(f => relative(f.root, f.path) || f.path);
+    for (const result of search.paths) {
+      // Названный файл прошёл проверку имени, но оказался двоичным или нечитаемым.
+      if (result.status === 'ok' && files.some(f => f.pinned && f.path === resolve(result.path) && !sent.has(f.path))) {
+        Object.assign(result, { status: 'no_readable_files', files: 0 });
+      }
+    }
+    if (!shards.length) {
+      search.reason = search.paths.every(({ status }) => ['not_found', 'no_access'].includes(status)) ? 'paths_not_found' : 'no_readable_files';
+      throw new Error('no readable text files found under given paths');
+    }
     const deduped = shards.reduce((sum, shard) => sum + (shard.deduped || 0), 0);
     filesContext = { limit, total: totalFiles, selected: files.length, omitted: totalFiles - files.length, deduped };
     concurrency = fixedWorkers ?? Math.min(shards.length, DEFAULTS.maxAutoWorkers);
@@ -1366,7 +1408,9 @@ export async function swarmSearch(opts) {
       const details = [r.error, attempts && `attempts: ${attempts}`].filter(Boolean).join('; ');
       return `- worker ${r.id} (${r.provider}): ${details || 'worker failed'}`;
     }).join('\n');
-    throw Object.assign(new Error(`${noAnswerLine(failed1.length, round1.length, russian)}\n` +
+    if (search) search.reason = 'workers_failed';
+    // В режиме files первую строку с тем же началом ставит swarmSearch.
+    throw Object.assign(new Error((search ? '' : `${noAnswerLine(failed1.length, round1.length, russian)}\n`) +
       `All ${round1.length} workers returned nothing.${errors ? `\n${errors}` : ''}` + sourceOutcomesNote(round1, russian)),
     { status: 'partial', workers: round1, sourceSummary: summarizeSources(round1) });
   }
@@ -1389,7 +1433,9 @@ export async function swarmSearch(opts) {
   let round2 = [];
   let round2Note = '';
   let retractions = null;
-  if (rounds === 2) {
+  if (rounds === 2 && search && !useful1.length) {
+    round2Note = 'skipped: no findings to follow up';
+  } else if (rounds === 2) {
     if (round2Mode === 'gaps') {
       const maxFollowups = Math.min(4, Math.max(1, Math.ceil(useful1.length / 2)));
       progress(`round 2: auditing ${useful1.length} reports for gaps and conflicts`);
@@ -1484,7 +1530,6 @@ export async function swarmSearch(opts) {
   const uncoveredCapabilities = collectUncoveredCapabilities(sourceCapabilities);
   let status = sourceSummary.failed || allReports.some(r => !r.ok || (r.sourceResult.status !== 'ok_empty' && r.status !== 'ok')) ? 'partial' : 'ok';
   const insufficientCoverage = failed1.length * 2 >= round1.length || useful1.length * 2 < round1.length;
-  progress(`synthesizing ${useful1.length + useful2.length} reports with ${synth.provider.id}`);
   const failed = allReports.filter((r) => !r.ok);
   const synthPrompt =
     `Original question: ${query}\nMode: ${mode}\n\n## Round 1\n\n` +
@@ -1493,10 +1538,17 @@ export async function swarmSearch(opts) {
     (failed.length ? `\n\nFailed workers: ${failed.map((r) => r.id).join(', ')} (mention that coverage is partial).` : '') +
     gapsBlock(allReports) +
     (ranking?.dropped ? `\n\n${ranking.dropped} of ${ranking.total} files were ranked as least relevant and not read (mention that coverage is partial).` : '');
+  // По пустым отчётам синтезатор может только выдумать ответ.
+  const nothingToSynthesize = Boolean(search) && !useful1.length && !useful2.length;
   const synthRequest = { system: SYNTH_SYSTEM + languageHint, prompt: synthPrompt, web: false };
   let synthesis, parsed, synthesisFailure, synthesisRetry;
   let synthesisStage = 'synthesis';
-  try {
+  if (nothingToSynthesize) {
+    progress('synthesis skipped: no worker reported findings');
+    synthesis = { provider: synth.provider.id, model: synth.model };
+    parsed = null;
+  } else try {
+    progress(`synthesizing ${useful1.length + useful2.length} reports with ${synth.provider.id}`);
     try {
       synthesis = await synthesize(synthRequest, synthesisStage, DEFAULTS.synthesisTimeoutMs);
     } catch (err) {
@@ -1553,6 +1605,17 @@ export async function swarmSearch(opts) {
     synthesisFailure = { stage: synthesisStage, code, reason };
   }
   const synthesisAbstained = parsed === null;
+  if (search) {
+    // Файл просмотрен, если на каждый его кусок воркер ответил находками или предписанным NOTHING RELEVANT.
+    const hasFindings = r => isUseful(r) && r.status !== 'unavailable';
+    const unread = new Set(shards.flatMap((shard, i) => hasFindings(round1[i]) || isNothingRelevant(round1[i]) ? [] : shard.sources));
+    search.filesViewed = new Set(shards.flatMap(shard => shard.sources).filter(path => !unread.has(path))).size;
+    const found = [...round1, ...round2].some(hasFindings);
+    if (found) [search.outcome, search.reason] = synthesisAbstained ? ['empty', 'not_in_reports'] : ['found', null];
+    else if (round1.some(isNothingRelevant)) [search.outcome, search.reason] = ['empty', 'nothing_relevant'];
+    else search.reason = empty1.length === round1.length ? 'workers_empty' : 'workers_failed';
+    if (search.outcome !== 'found') search.message = searchHeadline(search, { failed: unanswered1, total: round1.length, russian });
+  }
   const fallback = mode === 'files' && synthesisFailure && fileFallback(allReports, shards, useful1, followupCap, russian);
   const { markdown: checkedAnswer, check: sourceCheck } = fallback || verifySources(parsed ? synthesis.text.trim() : '', allReports);
   const decisionCheckedAnswer = ensureDecisionFields(checkedAnswer, { russian, missingSources, sourceCheck });
@@ -1571,12 +1634,17 @@ export async function swarmSearch(opts) {
   if (pageReading) answer = pageReadingNote(pageReading, russian) + answer;
   if (insufficientCoverage || synthesisFailure || synthesisAbstained) {
     const coverage = `${useful1.length}/${round1.length}`;
-    const coverageNote = insufficientCoverage
+    const coverageNote = insufficientCoverage && !(nothingToSynthesize && !unanswered1)
       ? (russian ? `Недостаточное покрытие (полезных отчётов: ${coverage}).\n\n`
         : `Insufficient coverage (useful reports: ${coverage}).\n\n`) : '';
-    const abstentionNote = synthesisAbstained
+    const abstentionNote = synthesisAbstained && !nothingToSynthesize
       ? (russian ? 'По отчётам нельзя ответить на вопрос.\n\n' : 'The reports do not support an answer.\n\n') : '';
-    answer = `${noAnswerLine(unanswered1, round1.length, russian)}\n\n${coverageNote}${abstentionNote}${answer}`;
+    answer = `${search?.message ?? noAnswerLine(unanswered1, round1.length, russian)}\n\n${coverageNote}${abstentionNote}${answer}`.trimEnd();
+  }
+
+  const missedPaths = search ? pathIssues(search, russian) : '';
+  if (missedPaths && !search.message) {
+    answer = `${russian ? 'Не просмотрены пути' : 'Paths not scanned'}: ${missedPaths}.\n\n${answer}`;
   }
 
   const filesTotal = mode === 'files' ? filesContext.total : 0;
@@ -1585,6 +1653,7 @@ export async function swarmSearch(opts) {
     const processedShards = new Set(useful1.map(report => report.id));
     filesProcessed = Math.min(filesContext.selected, shards.reduce((sum, shard, index) =>
       sum + (processedShards.has(index + 1) ? shard.files.length : 0), 0));
+    if (search.outcome !== 'found') filesProcessed = search.filesViewed;
   }
   const incompleteReason = mode !== 'files' ? null
     : synthesisRetry ? 'synthesis_input_budget'
@@ -1627,8 +1696,10 @@ export async function swarmSearch(opts) {
     (incomplete ? ` · incomplete: ${filesProcessed}/${filesTotal} files (${incompleteReason})` : '') +
     (filesContext?.deduped ? ` · duplicate file fragments linked: ${filesContext.deduped}` : '') +
     ` · sources traced to worker reports ${sourceCheck.verified}/${sourceCheck.total}` +
-    ` · workers on ${familiesUsed.join(', ')} · synthesis: ${synthesisFailure ? `failed (${synthesisFailure.stage})` : `${synthesis.provider}:${synthesis.model}`}` +
+    ` · workers on ${familiesUsed.join(', ')} · synthesis: ${synthesisFailure ? `failed (${synthesisFailure.stage})` : nothingToSynthesize ? 'skipped (no findings)' : `${synthesis.provider}:${synthesis.model}`}` +
     skippedNote +
+    (missedPaths ? ` · paths not scanned: ${missedPaths}` : '') +
+    (search?.message ? ` · outcome: ${search.outcome} (${search.reason})` : '') +
     ` · ${elapsed}s · ${usageLine(usage)}_`;
 
   const attemptsNote = mode === 'files' && (failures.size || (hasModelFallbacks && attempts.some(attempt => !attempt.ok)))
@@ -1669,7 +1740,7 @@ export async function swarmSearch(opts) {
       ranking,
       ...(incomplete ? { incomplete: true, filesProcessed, filesTotal, incompleteReason } : {}),
       ...(synthesisRetry ? { synthesisRetry } : {}),
-      ...(mode === 'files' ? { filesContext } : {}),
+      ...(mode === 'files' ? { search, filesContext } : {}),
       sourceCheck,
       synthesis: { provider: synthesis.provider, model: synthesis.model },
       ...(synthesisAttempts.length ? { synthesisAttempts } : {}),

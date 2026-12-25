@@ -70,22 +70,43 @@ export async function assertPathsAllowed(paths, roots) {
   }
 }
 
-export async function collectFiles(paths, { maxFiles = 4000, roots } = {}) {
+// Файл, названный в paths явно, получает pinned: отбор его не отбрасывает.
+// pathResults — если передан массив, туда пишется судьба каждого пути: { path, status, files }.
+export async function collectFiles(paths, { maxFiles = 4000, roots, pathResults = [] } = {}) {
   const files = [];
   await assertPathsAllowed(paths, roots);
   for (const p of paths) {
     const abs = resolve(p);
-    const st = await stat(abs).catch(() => null);
-    if (!st) continue;
-    if (st.isFile()) {
-      if (isSecretFile(abs) || isSecretFile(await realpath(abs))) continue;
-      files.push({ path: abs, root: resolve(abs, '..'), size: st.size });
+    let issue;
+    const st = await stat(abs).catch((err) => { issue = ['ENOENT', 'ENOTDIR'].includes(err.code) ? 'not_found' : 'no_access'; });
+    if (!st) {
+      pathResults.push({ path: p, status: issue, files: 0 });
       continue;
     }
+    if (st.isFile()) {
+      const secret = isSecretFile(abs) || isSecretFile(await realpath(abs));
+      pathResults.push({ path: p, status: secret ? 'secret' : 'ok', files: secret ? 0 : 1 });
+      if (!secret) files.push({ path: abs, root: resolve(abs, '..'), size: st.size, pinned: true });
+      continue;
+    }
+    if (files.length >= maxFiles) {
+      pathResults.push({ path: p, status: 'file_limit', files: 0 });
+      continue;
+    }
+    const before = files.length;
     await walk(abs, abs, files, maxFiles);
-    if (files.length >= maxFiles) break;
+    const found = files.length - before;
+    pathResults.push({ path: p, status: found ? 'ok' : 'no_readable_files', files: found });
   }
-  return files;
+  // Файл может быть назван сам и лежать в названном каталоге: воркерам он уходит один раз, с путём от каталога.
+  const unique = new Map();
+  for (const file of files) {
+    const known = unique.get(file.path);
+    if (!known) unique.set(file.path, file);
+    else if (file.pinned) known.pinned = true;
+    else if (known.pinned) known.root = file.root;
+  }
+  return [...unique.values()];
 }
 
 async function walk(dir, root, out, maxFiles) {
@@ -116,11 +137,11 @@ export async function readNumbered(file) {
   return { rel, text: lines.join('\n') };
 }
 
-// Режет корпус на куски не больше maxChars, файл не дробится без необходимости.
+// Режет корпус на куски не больше maxChars, файл не дробится без необходимости. sources — полные пути файлов шарда.
 export async function buildShards(files, { maxChars = 60_000 } = {}) {
   const shards = [];
   const seen = new Map();
-  let current = { files: [], parts: [], chars: 0 };
+  let current = { files: [], sources: [], parts: [], chars: 0 };
   const flush = () => {
     if (!current.files.length) return;
     let text = '';
@@ -139,13 +160,14 @@ export async function buildShards(files, { maxChars = 60_000 } = {}) {
       text += block;
       chars += block.length;
     }
-    shards.push({ files: current.files, text, chars, deduped });
-    current = { files: [], parts: [], chars: 0 };
+    shards.push({ files: current.files, sources: current.sources, text, chars, deduped });
+    current = { files: [], sources: [], parts: [], chars: 0 };
   };
 
-  const append = (doc, block, lines) => {
+  const append = (doc, block, lines, source) => {
     if (current.chars + block.length > maxChars) flush();
     current.files.push(doc.rel);
+    current.sources.push(source);
     current.chars += block.length;
     current.parts.push({ doc, block, lines });
   };
@@ -165,7 +187,7 @@ export async function buildShards(files, { maxChars = 60_000 } = {}) {
       let idx = 1;
       for (const line of lines) {
         if (partLen + line.length + 1 > maxChars - 200 && part.length) {
-          shards.push({ files: [`${doc.rel} (part ${idx})`], text: `===== FILE: ${doc.rel} (part ${idx}) =====\n${part.join('\n')}\n\n`, chars: partLen });
+          shards.push({ files: [`${doc.rel} (part ${idx})`], sources: [file.path], text: `===== FILE: ${doc.rel} (part ${idx}) =====\n${part.join('\n')}\n\n`, chars: partLen });
           idx += 1;
           part = [];
           partLen = 0;
@@ -174,11 +196,11 @@ export async function buildShards(files, { maxChars = 60_000 } = {}) {
         partLen += line.length + 1;
       }
       if (part.length) {
-        shards.push({ files: [`${doc.rel} (part ${idx})`], text: `===== FILE: ${doc.rel} (part ${idx}) =====\n${part.join('\n')}\n\n`, chars: partLen });
+        shards.push({ files: [`${doc.rel} (part ${idx})`], sources: [file.path], text: `===== FILE: ${doc.rel} (part ${idx}) =====\n${part.join('\n')}\n\n`, chars: partLen });
       }
       continue;
     }
-    append(doc, block, lineCount);
+    append(doc, block, lineCount, file.path);
   }
   flush();
   return shards;
@@ -199,6 +221,7 @@ export function tokenize(text) {
 
 // Ранжирует файлы по вопросу (BM25) до шардинга: сначала названные в вопросе, потом по score.
 // maxChars — бюджет корпуса: файлы ниже по рейтингу, которые не влезли, отбрасываются (их число возвращается).
+// Файлы pinned (названы в paths) идут первыми, остаются всегда и не расходуют maxFiles и maxChars.
 export async function rankFiles(files, query, { maxChars = Infinity, maxFiles = Infinity } = {}) {
   const terms = [...new Set(tokenize(query))];
   const q = String(query).toLowerCase();
@@ -227,13 +250,19 @@ export async function rankFiles(files, query, { maxChars = Infinity, maxFiles = 
       if (f) d.score += (idf * f * (k1 + 1)) / (f + k1 * (1 - b + (b * d.len) / avgLen));
     }
   }
-  docs.sort((x, y) => Number(y.named) - Number(x.named) || y.score - x.score || x.index - y.index);
+  docs.sort((x, y) => Number(Boolean(y.file.pinned)) - Number(Boolean(x.file.pinned)) || Number(y.named) - Number(x.named) || y.score - x.score || x.index - y.index);
   const kept = [];
   let chars = 0;
+  let selected = 0;
   for (const d of docs) {
-    if (kept.length >= maxFiles) break;
-    if (kept.length && !d.named && chars + d.file.size > maxChars) break;
+    if (d.file.pinned) {
+      kept.push(d.file);
+      continue;
+    }
+    if (selected >= maxFiles) break;
+    if (selected && !d.named && chars + d.file.size > maxChars) break;
     kept.push(d.file);
+    selected += 1;
     chars += d.file.size;
   }
   return { files: kept, dropped: files.length - kept.length, scores: new Map(docs.map((d) => [d.file.path, d.score])) };
