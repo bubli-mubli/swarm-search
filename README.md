@@ -52,6 +52,25 @@ In **files mode** (`paths` given) the corpus is sharded instead: every worker re
 with line numbers and reports `path:line` findings; the synthesizer merges them. Round 2 in files
 mode re-reads the shards that had findings with the follow-up questions.
 
+`paths` takes one path or a list (CLI: `--paths a,b`, the flag may be repeated). Directories are
+ranked and cut to `top_n` files; a **file named in `paths` always reaches the workers**, on top of that
+limit. To search a repo and be sure one file is read, pass both: `--paths ./repo,./repo/src/app.mjs`.
+A path that cannot be scanned is named with its reason in the answer and the rest are still processed.
+
+Every files answer has one of three outcomes in `report.search`:
+
+| `search.outcome` | meaning | first line of the text | CLI exit | MCP |
+|---|---|---|---|---|
+| `found` | workers reported findings | the answer, as before | 0 | result |
+| `empty` | files were read, nothing matched | `No answer — SEARCHED, NOTHING FOUND: …` with where and how many files were read | 0 | result |
+| `failed` | no search took place: no usable path, or every worker crashed or returned blank text | `No answer — SEARCH DID NOT RUN: …` | 1 | `isError: true` |
+
+`search` also has `reason`, `message` (that first line, `null` for `found`), `paths: [{path, status, files}]`
+(`status`: `ok`, `not_found`, `no_access`, `secret`, `no_readable_files`, `file_limit`), `files` (what was sent to workers), `filesTotal` and
+`filesViewed`. When the run stops with an error there is no report: the CLI with `--json` prints
+`{"search": …}` as the last stderr line and MCP returns it in `_meta.search`. With no findings the
+synthesizer is not called.
+
 Files mode never sends secrets to workers: `.env*` (templates `.env.example`/`.sample`/`.template`
 are kept), `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.keystore`, `*.jks`, `*.tfstate`, `id_*` SSH keys,
 `credentials`/`credentials.json`, `.npmrc`, `.netrc`, `.git-credentials`, `.pgpass`, `.pypirc`,
@@ -74,7 +93,8 @@ neutralizes role spoofing in them: lines that pose as a chat turn (`System:`, `U
 wrapped in `<<<DATA <tag> …>>>` / `<<<END DATA <tag>>>>` lines with a random tag per run, and any
 wrapper-like line inside the content is broken, so the content cannot close the block and talk as
 the orchestrator. Wording and line numbers stay intact, so `path:line` citations still hold.
-The MCP tool output starts with a note that the content was compiled from untrusted sources.
+The MCP tool output starts with a note that the content was compiled from untrusted sources; only the
+code-generated first line of an `empty` or `failed` files search comes before it.
 
 **Answer quality checks done in code, not only in prompts:**
 

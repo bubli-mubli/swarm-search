@@ -4,6 +4,7 @@ import { swarmSearch } from '../src/swarm.mjs';
 import { serveStdio, serveHttp, parseRoots } from '../src/mcp.mjs';
 import { detectAvailable, PROVIDERS } from '../src/providers/index.mjs';
 import { planInstall, CLIENTS } from '../src/install.mjs';
+import { parseArgs } from '../src/cli-args.mjs';
 
 const USAGE = `swarm-search — parallel LLM workers + one synthesizer
 
@@ -37,27 +38,9 @@ Env: SWARM_PROVIDER, SWARM_WORKERS (unset = auto), SWARM_MAX_AUTO_WORKERS, SWARM
      SWARM_OPENROUTER_MIXED_MODEL (mixed OpenRouter model), SWARM_CLAUDE_LEAN=0 (full Claude context)
 `;
 
-function parseArgs(argv) {
-  const flags = {};
-  const positional = [];
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a.startsWith('--')) {
-      const key = a.slice(2);
-      if (key === 'serp') { flags[key] = true; continue; }
-      const next = argv[i + 1];
-      if (next !== undefined && !next.startsWith('--')) {
-        flags[key] = next;
-        i++;
-      } else flags[key] = true;
-    } else positional.push(a);
-  }
-  return { flags, positional };
-}
-
 async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
-  const { flags, positional } = parseArgs(rest);
+  const { flags, positional, paths } = parseArgs(rest);
 
   switch (cmd) {
     case 'doctor': {
@@ -121,7 +104,7 @@ async function main() {
         budget: flags.budget,
         provider: flags.provider,
         model: flags.model,
-        paths: flags.paths ? String(flags.paths).split(',') : [],
+        paths,
         mode: flags.mode,
         serp: flags.serp,
         topN: flags['top-n'],
@@ -136,6 +119,10 @@ async function main() {
       });
       if (flags.json) console.log(JSON.stringify({ markdown, report }, null, 2));
       else console.log(markdown);
+      if (report.search?.outcome === 'failed') {
+        console.error(`swarm-search: ${report.search.message}`);
+        process.exitCode = 1;
+      }
       return;
     }
     case undefined:
@@ -152,5 +139,7 @@ async function main() {
 
 main().catch((err) => {
   console.error(`swarm-search: ${err.message}`);
+  // stdout при сбое пуст, поэтому поле JSON уходит последней строкой stderr.
+  if (err.search && process.argv.includes('--json')) console.error(JSON.stringify({ search: err.search }));
   process.exitCode = 1;
 });

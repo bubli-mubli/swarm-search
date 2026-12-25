@@ -32,7 +32,7 @@ Minimal: `swarm_search({ query })`. Useful options:
 
 | arg | meaning |
 |---|---|
-| `paths` | directories/files to scan → files mode |
+| `paths` | list of directories/files to scan → files mode. A file named here always reaches the workers, on top of the `top_n` ranking: to be sure it is read, pass it next to its directory (`["src", "src/app.mjs"]`) |
 | `mode: "serp"` | first organic search positions, or explicit `unavailable` with a reason; skips planner and synthesis |
 | `top_n` / `region` | SERP: number of positions (1–100, default 10) and provider region, e.g. `RU`; omitted region may be unknown |
 | `workers` | omit → auto: the planner decides how many independent angles the question has (1–8). Pass a number only when the user asked for one |
@@ -64,6 +64,12 @@ For requests for the first N organic search results, use `mode: "serp"`. Preserv
 Current LLM adapters return `unavailable` because they do not expose native SERP positions;
 never number domains or citations as a substitute. A `partial` web result means page sources
 are missing or incomplete; preserve this status and the full page URLs without shortening paths.
+
+In files mode check `structuredContent.search.outcome` (or the first line of the text) before using the answer:
+`found` — findings; `empty` ("SEARCHED, NOTHING FOUND") — the listed files were read and nothing matched, so say
+where and how many files were read, not that the thing does not exist; `failed` ("SEARCH DID NOT RUN") — no path or
+no worker answered, so report the reason and do not treat it as a negative result. Paths that were not scanned are
+named in the answer; fix them or tell the user.
 
 If the tool answers "No LLM provider available", run `swarm_providers` and relay which CLI/API key
 the user needs to set up.

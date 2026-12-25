@@ -29,6 +29,7 @@ export const TOOLS = [
       'Choose another mode or tool: files mode + `paths` for project code, web mode for the internet, serp mode for native organic positions, ordinary search/context for one fact, `council` for a second opinion. ' +
       'Next: call `swarm_search` with the matching mode; if no provider is available, call `swarm_providers`. ' +
       'Returns content with one text item (untrusted-data warning + Markdown) and structuredContent with a JSON report object; fields vary by mode (web/files/serp). ' +
+      'Files mode: report.search.outcome is found, empty (searched, nothing matched) or failed (no search took place). ' +
       'Tool error results contain text content and isError: true.',
     inputSchema: {
       type: 'object',
@@ -37,7 +38,7 @@ export const TOOLS = [
         mode: { type: 'string', enum: ['auto', 'web', 'files', 'serp'], description: 'auto = files if paths given, else web. serp = native organic positions, or unavailable with a reason.' },
         top_n: { type: 'integer', minimum: 1, maximum: 100, description: 'SERP: first N positions (default 10). Files: maximum ranked files sent to shards (default 8; 16 widens the context).' },
         region: { type: 'string', description: 'SERP search region passed to the provider, e.g. RU. Omit for provider default/unknown.' },
-        paths: { type: 'array', items: { type: 'string' }, description: 'Local files/directories to scan (files mode).' },
+        paths: { type: 'array', items: { type: 'string' }, description: 'Local files/directories to scan (files mode). A file named here always reaches the workers, on top of the top_n ranking; a missing path is named in the answer and the rest are scanned.' },
         workers: {
           type: 'integer',
           minimum: 1,
@@ -128,7 +129,11 @@ export async function callTool(name, args = {}, { onProgress, signal, remote = f
       filesRoots: remote ? filesRoots : undefined,
       remote,
     });
-    return { content: [{ type: 'text', text: UNTRUSTED_NOTE + markdown }], structuredContent: report };
+    // Пустой или несостоявшийся поиск виден с первой строки: её собирает код, а не воркеры, поэтому она идёт до пометки.
+    const { outcome, message } = report.search ?? {};
+    const text = message && markdown.startsWith(message)
+      ? `${message}\n\n${UNTRUSTED_NOTE}${markdown.slice(message.length).trimStart()}` : UNTRUSTED_NOTE + markdown;
+    return { content: [{ type: 'text', text }], structuredContent: report, ...(outcome === 'failed' ? { isError: true } : {}) };
   }
   throw Object.assign(new Error(`Unknown tool: ${name}`), { code: -32602 });
 }
@@ -207,7 +212,8 @@ export async function handleMessage(msg, session = createSession(), { signal } =
           if (err.code === -32602) return fail(-32602, err.message);
           if (controller.signal.aborted) return fail(-32800, 'Request cancelled');
           // Ошибки выполнения инструмента возвращаем как результат с isError — так требует MCP.
-          return ok({ content: [{ type: 'text', text: `swarm_search failed: ${err.message}` }], isError: true });
+          return ok({ content: [{ type: 'text', text: `swarm_search failed: ${err.message}` }], isError: true,
+            ...(err.search ? { _meta: { search: err.search } } : {}) });
         } finally {
           session.inflight.delete(id);
           signal?.removeEventListener('abort', onExternalAbort);

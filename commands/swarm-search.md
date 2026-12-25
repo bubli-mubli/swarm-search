@@ -8,7 +8,7 @@ Run a swarm search for: $ARGUMENTS
 
 Steps:
 1. Parse `$ARGUMENTS`. Everything before the first `--flag` is the `query`. Recognize optional flags:
-   `--files a,b` → `paths` (files mode), `--workers N` → `workers` (omit otherwise: auto sizing),
+   `--files a,b` → `paths` (list, files mode; a file named here always reaches the workers), `--workers N` → `workers` (omit otherwise: auto sizing),
    `--rounds 2` → `rounds`, `--round2 gaps|critique` → `round2`, `--provider X` → `provider`,
    `--model M` → `model`, `--lang L` → `language`,
    `--serp` → `mode: "serp"`, `--top-n N` → `top_n`, `--region R` → `region`.
@@ -19,5 +19,7 @@ Steps:
 3. Present the returned markdown to the user as-is (it already contains the answer, findings with
    [n] references, disagreements and a Sources list). Add at most two sentences of your own if you see
    a contradiction with what you know from the current session.
-4. If the tool reports that no provider is available, tell the user to run
+4. In files mode the first line `No answer — SEARCHED, NOTHING FOUND` means an empty search and
+   `No answer — SEARCH DID NOT RUN` a failed one: say so first, never present either as an answer.
+5. If the tool reports that no provider is available, tell the user to run
    `node ${CLAUDE_PLUGIN_ROOT}/bin/swarm-search.mjs providers` and set up one CLI or API key.
