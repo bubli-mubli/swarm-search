@@ -12,7 +12,7 @@ import { tempDir } from './helpers.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const MARKER = 'TARGET_2364';
 
-// reply — ответ воркера: found | nothing | blank | crash; воркер «находит» только шард с MARKER.
+// reply — ответ воркера: found | nothing | blank | crash | mixed (пусто только по шарду с BLANK_2364); воркер «находит» только шард с MARKER.
 const preload = (reply) => `data:text/javascript,${encodeURIComponent(`
   const { byId, PROVIDERS } = await import(${JSON.stringify(new URL('../src/providers/index.mjs', import.meta.url).href)});
   for (const p of PROVIDERS) p.detect = () => false;
@@ -26,6 +26,7 @@ const preload = (reply) => `data:text/javascript,${encodeURIComponent(`
     const reply = ${JSON.stringify(reply)};
     if (reply === 'crash') throw new Error('fixture worker crashed');
     if (reply === 'blank') return { text: ' \\n\\t ' };
+    if (reply === 'mixed') return { text: prompt.includes('BLANK_2364') ? '' : 'NOTHING RELEVANT.' };
     if (reply === 'nothing' || !prompt.includes('${MARKER}')) return { text: 'NOTHING RELEVANT.' };
     return { text: '## Findings\\n- marker is here (target.mjs:1)\\n## Not found\\n- none' };
   } };`)}`;
@@ -187,4 +188,30 @@ test('2364: a file named in paths reaches the workers on top of the top-n select
     assert.equal(report.search.outcome, 'found');
   }
   assert.ok((await mcp([src, target], 'found')).structuredContent.search.files.includes('target.mjs'));
+});
+
+test('2364: a secret and a binary named in paths are reported, not silently dropped', async t => {
+  const { dir, src } = await corpus(t);
+  const secret = join(dir, '.env');
+  const binary = join(dir, 'blob.dat');
+  await writeFile(secret, 'TOKEN=1\n');
+  await writeFile(binary, 'a\0b');
+  const { code, stdout, sent } = await cli([secret, binary, src], 'found', '--json');
+  const { report, markdown } = JSON.parse(stdout);
+  assert.equal(code, 0);
+  assert.deepEqual(sent, ['target.mjs']);
+  assert.deepEqual(report.search?.paths.map(p => p.status), ['secret', 'no_readable_files', 'ok']);
+  assert.ok(first(markdown).includes(secret) && first(markdown).includes(binary), first(markdown));
+});
+
+test('2364: blank answers next to NOTHING RELEVANT do not count as viewed files', async t => {
+  const { dir, src } = await corpus(t);
+  await writeFile(join(dir, 'src', 'blank.mjs'), `// BLANK_2364 ${'x'.repeat(7900)}\n`);
+  await writeFile(join(dir, 'src', 'big.mjs'), `// ${'y'.repeat(7900)}\n`);
+  const { code, stdout } = await cli([src], 'mixed', '--json', '--workers', '3');
+  const { report, markdown } = JSON.parse(stdout);
+  assert.equal(code, 0);
+  assert.equal(report.search?.outcome, 'empty');
+  assert.ok(report.search.filesViewed < report.search.filesTotal, first(markdown));
+  assert.match(first(markdown), /workers failed: 1\/\d$/);
 });

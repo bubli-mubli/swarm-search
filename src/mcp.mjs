@@ -29,6 +29,7 @@ export const TOOLS = [
       'Choose another mode or tool: files mode + `paths` for project code, web mode for the internet, serp mode for native organic positions, ordinary search/context for one fact, `council` for a second opinion. ' +
       'Next: call `swarm_search` with the matching mode; if no provider is available, call `swarm_providers`. ' +
       'Returns content with one text item (untrusted-data warning + Markdown) and structuredContent with a JSON report object; fields vary by mode (web/files/serp). ' +
+      'Files mode: report.search.outcome is found, empty (searched, nothing matched) or failed (no search took place). ' +
       'Tool error results contain text content and isError: true.',
     inputSchema: {
       type: 'object',
@@ -37,7 +38,7 @@ export const TOOLS = [
         mode: { type: 'string', enum: ['auto', 'web', 'files', 'serp'], description: 'auto = files if paths given, else web. serp = native organic positions, or unavailable with a reason.' },
         top_n: { type: 'integer', minimum: 1, maximum: 100, description: 'SERP: first N positions (default 10). Files: maximum ranked files sent to shards (default 8; 16 widens the context).' },
         region: { type: 'string', description: 'SERP search region passed to the provider, e.g. RU. Omit for provider default/unknown.' },
-        paths: { type: 'array', items: { type: 'string' }, description: 'Local files/directories to scan (files mode).' },
+        paths: { type: 'array', items: { type: 'string' }, description: 'Local files/directories to scan (files mode). A file named here always reaches the workers, on top of the top_n ranking; a missing path is named in the answer and the rest are scanned.' },
         workers: {
           type: 'integer',
           minimum: 1,
