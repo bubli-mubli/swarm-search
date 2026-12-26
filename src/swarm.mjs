@@ -136,6 +136,14 @@ function noAnswerLine(failed, total, russian) {
   return `${russian ? 'ответа нет — сбои воркеров' : 'No answer — workers failed'}: ${failed}/${total}`;
 }
 
+// Причина по каждому движку одной строкой: последний отказ движка среди всех воркеров.
+function searchDidNotRunLine(reports, russian) {
+  const attempts = reports.flatMap(r => r.sourceAttempts ?? [{ provider: r.provider, sourceResult: r.sourceResult }]);
+  const reasons = new Map(attempts.filter(({ sourceResult }) => !['ok', 'ok_empty'].includes(sourceResult.status))
+    .map(attempt => [attempt.provider, formatSourceAttempt(attempt)]));
+  return `${russian ? 'Поиск не состоялся' : 'Search did not run'}: ${[...reasons.values()].join('; ') || (russian ? 'воркеры не ответили' : 'workers did not answer')}`;
+}
+
 function isSynthesisBudgetFailure(error) {
   const budgetText = value => /weight_exceeds_budget|\b(?:HTTP\s*)?402\b/i.test(String(value || ''));
   const attempts = error?.sourceAttempts ?? [];
@@ -911,9 +919,12 @@ async function runSwarm(opts, { paths, mode, search }) {
   let networkDeadline;
   let retriesLeft = DEFAULTS.maxRetries;
   const remainingMs = () => Math.max(0, (networkDeadline ??= performance.now() + timeoutMs) - performance.now());
-  const takeRetry = async (error, outcome, callSignal) => {
+  const retryPause = (error, outcome) => {
     const rateLimited = outcome.http_status === 429 || /rate.?limit|too many requests|\b429\b/i.test(error?.message);
-    const pause = error?.retryAfterMs ?? (rateLimited ? DEFAULTS.retryBackoffMs : 0);
+    return error?.retryAfterMs ?? (rateLimited ? DEFAULTS.retryBackoffMs : 0);
+  };
+  const takeRetry = async (error, outcome, callSignal) => {
+    const pause = retryPause(error, outcome);
     if (callSignal?.aborted) throw callSignal.reason || new Error('cancelled');
     if (retriesLeft <= 0 || pause >= remainingMs()) return false;
     if (pause > 0) await delay(pause, undefined, { signal: callSignal });
@@ -1118,6 +1129,53 @@ async function runSwarm(opts, { paths, mode, search }) {
   };
 
   const webDown = new Map();
+  // Отказы движков подряд (web): ответ движка обнуляет его счёт, второй отказ подряд считается окончательным.
+  const refusals = new Map();
+  const slotKey = ({ provider, model }) => `${provider.id}:${model ?? ''}`;
+  const noteRefusal = (slot, attempt, error) => {
+    const count = (refusals.get(slotKey(slot))?.count ?? 0) + 1;
+    refusals.set(slotKey(slot), { slot, attempt, error, count });
+  };
+  // С единственным движком отказ задания не отличить от отказа движка: там каждое задание получает свою попытку.
+  const allRefused = times => refusals.size > 1 && workerSlots.every(slot => refusals.has(slotKey(slot))) &&
+    [...refusals.values()].every(({ slot, count }) => count >= times || webDown.has(slot.provider.id));
+  const enginesDownError = () => {
+    const last = [...refusals.values()];
+    return Object.assign(new Error('all engines refused'), { sourceAttempts: last.map(({ attempt }) => attempt),
+      sourceResult: last.at(-1).attempt.sourceResult });
+  };
+  // Планирование обошло все движки впустую: повторяем их разом на первом задании, а не цепочкой в каждом воркере.
+  const retryRefused = async (job, label) => {
+    const controller = new AbortController();
+    const retrySignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+    const retries = [...refusals.values()].filter(({ slot }) => !webDown.has(slot.provider.id)).map(async ({ slot, attempt, error }) => {
+      try {
+        const pause = retryPause(error, attempt.sourceResult);
+        if (pause >= remainingMs()) throw error;
+        if (pause > 0) await delay(pause, undefined, { signal: retrySignal });
+        progress(`${label}: every engine refused planning, retrying ${slot.provider.id}`);
+        const res = await call(slot, job, label, { signal: retrySignal });
+        refusals.set(slotKey(slot), { slot, count: 0 });
+        return { ...res, sourceAttempts: [{ provider: slot.provider.id, model: slot.model, sourceResult: res.sourceResult }] };
+      } catch (err) {
+        if (!retrySignal.aborted) {
+          const failedAttempt = { provider: slot.provider.id, model: slot.model, sourceResult: sourceFailure(err) };
+          rawSourceAttemptReasons.set(failedAttempt, { message: String(err.message || err), stderr: String(err.stderr || '') });
+          noteRefusal(slot, failedAttempt, err);
+          serviceCalls.push({ error: err });
+        }
+        throw err;
+      }
+    });
+    try {
+      const res = await Promise.any(retries);
+      return res.text.trim() ? res : undefined;
+    } catch {
+      return undefined;
+    } finally {
+      controller.abort();
+    }
+  };
   const workingCli = new Map();
   const synthesisAttempts = [];
   let detectedCli;
@@ -1166,6 +1224,8 @@ async function runSwarm(opts, { paths, mode, search }) {
         stderr: error.stderr ? String(error.stderr) : '',
       });
       sourceAttempts.push(attempt);
+      if (res) refusals.set(slotKey(slot), { slot, count: 0 });
+      else if (!cached && !callSignal?.aborted) noteRefusal(slot, attempt, error);
       if (res) {
         res = { ...res, sourceAttempts, ...(index ? { retriedFrom: queue[0].provider.id } : {}) };
         if (res.text.trim()) {
@@ -1216,7 +1276,7 @@ async function runSwarm(opts, { paths, mode, search }) {
     }), Math.min(remainingMs(), stepTimeoutMs), signal, stage);
 
   // Запускает список заданий на воркерах и превращает результаты в отчёты.
-  const runJobs = async (jobs, concurrency, stage) => {
+  const runJobs = async (jobs, concurrency, stage, firstResult) => {
     const tasks = jobs.map((job, i) => async () => {
       const slot = pick(i);
       const workerJob = { ...job, sourceCapabilities: true };
@@ -1234,7 +1294,8 @@ async function runSwarm(opts, { paths, mode, search }) {
       }
       // Фейловер: один повтор на следующем слоте пула с другим провайдером.
       const alt = others.find((s) => s.provider.id !== slot.provider.id);
-      const res = await complete(automatic ? workerSlots : [slot, ...(alt ? [alt] : [])],
+      if (!(i === 0 && firstResult) && allRefused(2)) throw enginesDownError();
+      const res = i === 0 && firstResult ? firstResult : await complete(automatic ? workerSlots : [slot, ...(alt ? [alt] : [])],
         workerJob, `${stage} worker ${i + 1}`, true, { modelFallbacks });
       const sourced = workerSources(res);
       const workerStatus = ['ok', 'ok_empty'].includes(res.sourceResult.status) ? res.status : 'unavailable';
@@ -1304,6 +1365,7 @@ async function runSwarm(opts, { paths, mode, search }) {
   let concurrency;
   let plannedBy = fixedWorkers ? 'fixed' : 'auto';
   let shards, followupCap;
+  let planRefused = false;
   let ranking = null;
   let filesContext = null;
   if (mode === 'files') {
@@ -1384,6 +1446,7 @@ async function runSwarm(opts, { paths, mode, search }) {
         .catch((err) => ({ text: '', error: err }));
       throwIfCancelled();
       serviceCalls.push(plan);
+      planRefused = Boolean(plan.error);
       angles = parseAngles(plan.text, cap) || fallbackAngles(query, fixedWorkers ?? 3);
     }
     concurrency = fixedWorkers ?? angles.length;
@@ -1397,7 +1460,10 @@ async function runSwarm(opts, { paths, mode, search }) {
   }
 
   // 2. Первый раунд.
-  const round1 = await runJobs(jobs, concurrency, 'round 1');
+  const firstResult = mode === 'web' && planRefused && allRefused(1)
+    ? await retryRefused({ ...jobs[0], sourceCapabilities: true }, 'round 1 worker 1') : undefined;
+  throwIfCancelled();
+  const round1 = await runJobs(jobs, concurrency, 'round 1', firstResult);
   const useful1 = round1.filter(isUseful);
   const failed1 = round1.filter((r) => !r.ok);
   const empty1 = round1.filter((r) => isEmptyAnswer(r, mode));
@@ -1410,7 +1476,8 @@ async function runSwarm(opts, { paths, mode, search }) {
     }).join('\n');
     if (search) search.reason = 'workers_failed';
     // В режиме files первую строку с тем же началом ставит swarmSearch.
-    throw Object.assign(new Error((search ? '' : `${noAnswerLine(failed1.length, round1.length, russian)}\n`) +
+    throw Object.assign(new Error((search ? '' : `${noAnswerLine(failed1.length, round1.length, russian)}\n` +
+      `${searchDidNotRunLine(failed1, russian)}\n`) +
       `All ${round1.length} workers returned nothing.${errors ? `\n${errors}` : ''}` + sourceOutcomesNote(round1, russian)),
     { status: 'partial', workers: round1, sourceSummary: summarizeSources(round1) });
   }
