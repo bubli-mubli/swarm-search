@@ -81,7 +81,11 @@ For a script, use the CLI instead of the tool, with the question first and flags
 `swarm-search run "$question" --json` (add `--paths /abs/a.mjs,/abs/b.mjs` for files mode; if the command is not on
 `PATH`: `node ${CLAUDE_PLUGIN_ROOT}/bin/swarm-search.mjs run "$question" --json`). Stdout is one JSON object
 `{markdown, report}`, where `report` is the same object as `structuredContent`; progress goes to stderr. Exit code 1
-means the search failed and stdout may be empty; "nothing found" exits 0.
+means the search failed and stdout may be empty; 2 means a wrong call (no question). "Nothing found" exits 0, but so
+can a web search whose sources all failed: on exit 0 still check `report.sourceSummary` as above.
+
+The question is plain text: quotes and newlines are kept, and swarm-search sets no length limit of its own. In the
+CLI pass it as one quoted argument that does not start with `--`, otherwise it is read as a flag.
 
 If the tool answers "No LLM provider available", run `swarm_providers` and relay which CLI/API key
 the user needs to set up.
