@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { handleMessage } from '../src/mcp.mjs';
+import { callTool, handleMessage } from '../src/mcp.mjs';
 import { byId } from '../src/providers/index.mjs';
 import { installBinary, mockAvailable, tempDir } from './helpers.mjs';
 
@@ -140,4 +140,40 @@ test('FAILS_ON_OLD 2383: follow-ups, failure reasons, attempts, quotes and file 
     assertReport(result, [/^\.serp\.results\.0\.title$/]);
     assert.equal(result.structuredContent.serp.results[0].url, URL0);
   });
+});
+
+test('2383: an ordinary answer keeps its content, links, field names and types', async t => {
+  const usual = `## Findings\n- ${FACT} (${URL0})\n- The system asks the user to log in: \`const user = load({ id: 1 })\` (${URL0})\n## Uncertain\n- none`;
+  fixture(t, { worker: () => ({ text: usual, sources: [{ url: URL0, title: 'Values' }] }) });
+  const raw = (await callTool('swarm_search', web)).structuredContent;
+  const result = await call(web);
+  const marked = result.structuredContent;
+
+  assert.deepEqual(Object.keys(result).sort(), ['content', 'structuredContent']);
+  assert.match(result.content[0].text, /The documented value is 42 \[1\]/);
+  assert.ok(result.content[0].text.includes(URL0));
+
+  // Те же поля и типы; строка либо прежняя, либо целиком лежит внутри пометки.
+  const compare = (was, now, path) => {
+    assert.equal(typeof now, typeof was, path);
+    if (typeof was === 'string') {
+      const { outside, blocks } = split(now);
+      if (!/fetched_at$/.test(path)) assert.equal(blocks.length ? blocks[0].text + outside : now, was, path);
+    } else if (was && typeof was === 'object') {
+      assert.equal(Array.isArray(now), Array.isArray(was), path);
+      assert.deepEqual(Object.keys(now), Object.keys(was), path);
+      for (const key of Object.keys(was)) compare(was[key], now[key], `${path}.${key}`);
+    } else if (!/elapsedSec$/.test(path)) assert.equal(now, was, path);
+  };
+  compare(raw, marked, 'report');
+
+  // Значения, которые программа клиента сравнивает целиком, остаются без пометки.
+  const [worker] = marked.workers;
+  assert.equal(marked.query, web.query);
+  assert.equal(worker.facts[0].source_url, URL0);
+  assert.equal(worker.sources[0].url, URL0);
+  assert.equal(worker.facts[0].reason, raw.workers[0].facts[0].reason);
+  assert.equal(worker.status, raw.workers[0].status);
+  assert.equal(worker.provider, ID);
+  assert.match(worker.text, /^<<<DATA [0-9a-f]{16} untrusted source text>>>\n/);
 });
