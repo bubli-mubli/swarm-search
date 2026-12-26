@@ -32,7 +32,7 @@ Minimal: `swarm_search({ query })`. Useful options:
 
 | arg | meaning |
 |---|---|
-| `paths` | list of directories/files to scan → files mode. A file named here always reaches the workers, on top of the `top_n` ranking: to be sure it is read, pass it next to its directory (`["src", "src/app.mjs"]`) |
+| `paths` | list of directories/files to scan → files mode. A file named here always reaches the workers, on top of the `top_n` ranking: to be sure it is read, pass it next to its directory (`["src", "src/app.mjs"]`). Relative paths resolve from the directory the server (or CLI) was started in; for any other folder pass an absolute path |
 | `mode: "serp"` | first organic search positions, or explicit `unavailable` with a reason; skips planner and synthesis |
 | `top_n` / `region` | SERP: number of positions (1–100, default 10) and provider region, e.g. `RU`; omitted region may be unknown |
 | `workers` | omit → auto: the planner decides how many independent angles the question has (1–8). Pass a number only when the user asked for one |
@@ -70,6 +70,18 @@ In files mode check `structuredContent.search.outcome` (or the first line of the
 where and how many files were read, not that the thing does not exist; `failed` ("SEARCH DID NOT RUN") — no path or
 no worker answered, so report the reason and do not treat it as a negative result. Paths that were not scanned are
 named in the answer; fix them or tell the user.
+
+In web mode there is no `search.outcome`. A tool result with `isError: true` (no `structuredContent`) means the
+search failed. Otherwise check `structuredContent.sourceSummary`: `found: 0` with `failed: 0` — searched, nothing
+found; `found: 0` with `failed` above 0 — sources failed, not a negative result. With `found` above 0 the line
+"The reports do not support an answer" means the search ran but did not answer the question. Do not judge by
+"No answer — workers failed: N/M" alone: it also counts workers that found nothing.
+
+For a script, use the CLI instead of the tool, with the question first and flags after it:
+`swarm-search run "$question" --json` (add `--paths /abs/a.mjs,/abs/b.mjs` for files mode; if the command is not on
+`PATH`: `node ${CLAUDE_PLUGIN_ROOT}/bin/swarm-search.mjs run "$question" --json`). Stdout is one JSON object
+`{markdown, report}`, where `report` is the same object as `structuredContent`; progress goes to stderr. Exit code 1
+means the search failed and stdout may be empty; "nothing found" exits 0.
 
 If the tool answers "No LLM provider available", run `swarm_providers` and relay which CLI/API key
 the user needs to set up.
