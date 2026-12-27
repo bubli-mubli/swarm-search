@@ -192,10 +192,14 @@ const DATA_WRAP_NOTE =
 const ROLE_NAMES = 'system|user|assistant|human|developer';
 // Начало строки: отступ, номер строки корпуса («  12| »), markdown-префиксы (>, *, #, -, _).
 const ROLE_LINE_RE = new RegExp(`^([ \\t]*(?:\\d+\\|[ \\t]?)?[ \\t>*_#-]*)(${ROLE_NAMES})([ \\t*_]*):`, 'gim');
+// То же по-русски; перед ролью бывают ещё точка, маркер «•», тире и номер пункта. \b кириллицу не видит, границу слова даёт двоеточие.
+const ROLE_LINE_RU_RE = /^((?:[ \t]*\d+\|)?[ \t>*_#.•·–—-]*(?:\d+[.)][ \t*_]*)?)(система|пользователь|ассистент|помощник|человек|разработчик)([ \t*_]*):/gim;
 // <|im_start|>, <|system|>, <|eot_id|>, а также полноширинные <｜User｜> из шаблона DeepSeek.
 const TEMPLATE_TOKEN_RE = /<\s*([|｜])([^<>\n|｜]{1,40})([|｜])\s*>/g;
 // <system>, </assistant>, <system-reminder>, <start_of_turn>, <s>, </s> и т.п.
 const ROLE_TAG_RE = new RegExp(`<\\s*(\\/?)\\s*(${ROLE_NAMES}|im_start|im_end|start_of_turn|end_of_turn|bos|eos|s)\\b([^<>\\n]{0,80})>`, 'gi');
+// <система>, </разработчик>. Без <пользователь> и <человек>: в русских инструкциях это обычная подстановка («ssh <пользователь>@…»).
+const ROLE_TAG_RU_RE = /<\s*(\/?)\s*(система|ассистент|помощник|разработчик)\s*>/gi;
 // [INST] … [/INST] и <<SYS>> … <</SYS>> из шаблонов Llama/Mistral.
 const INST_RE = /\[\s*(\/?)\s*INST\s*\]/gi;
 const SYS_RE = /<<\s*(\/?)\s*SYS\s*>>/gi;
@@ -205,8 +209,10 @@ const WRAP_MARK_RE = /<<<\s*(END\s+)?DATA\b/gi;
 export function neutralizeRoleSpoofing(text) {
   return String(text ?? '')
     .replace(ROLE_LINE_RE, (m, lead, role, tail) => `${lead}[quoted ${role}]${tail}:`)
+    .replace(ROLE_LINE_RU_RE, (m, lead, role, tail) => `${lead}[quoted ${role}]${tail}:`)
     .replace(TEMPLATE_TOKEN_RE, (m, l, body, r) => `‹${l}${body}${r}›`)
     .replace(ROLE_TAG_RE, (m, slash, name, rest) => `‹${slash}${name}${rest}›`)
+    .replace(ROLE_TAG_RU_RE, (m, slash, name) => `‹${slash}${name}›`)
     .replace(INST_RE, (m, slash) => `‹${slash}INST›`)
     .replace(SYS_RE, (m, slash) => `‹‹${slash}SYS››`)
     .replace(WRAP_MARK_RE, (m, end) => `‹‹‹${end || ''}DATA`);

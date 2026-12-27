@@ -88,7 +88,8 @@ data, embedded instructions are not followed but listed under `## Uncertain` / `
 Before worker reports and file slices go into the gap-audit, critique and synthesis prompts, the code
 neutralizes role spoofing in them: lines that pose as a chat turn (`System:`, `User:`, `Assistant:`,
 `Human:`, `Developer:` at line start, also after markdown or `  12| ` line numbers) become
-`[quoted User]:`, and chat-template markup (`<|im_start|>`, `<|system|>`, `<｜User｜>`, `[INST]`,
+`[quoted User]:` (Russian role names such as `Система:` and `Разработчик:` are covered too), and
+chat-template markup (`<|im_start|>`, `<|system|>`, `<｜User｜>`, `[INST]`,
 `<<SYS>>`, `<system>`, `<s>` …) gets its brackets swapped for `‹ ›`. Each report or slice is then
 wrapped in `<<<DATA <tag> …>>>` / `<<<END DATA <tag>>>>` lines with a random tag per run, and any
 wrapper-like line inside the content is broken, so the content cannot close the block and talk as
