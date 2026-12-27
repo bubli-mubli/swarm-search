@@ -184,19 +184,40 @@ test('late provider rejection after a deadline is handled and cancellation liste
   assert.equal(getEventListeners(controller.signal, 'abort').length, 0);
 });
 
-test('a lower existing timeout remains effective and successful synthesis keeps its envelope', async t => {
+test('a lower existing timeout remains effective and successful synthesis keeps its envelope', { timeout: 15000 }, async t => {
   const f = fixture(t, { available: ['arcodex-cli'] });
   f.synthesize('arcodex-cli', () => ({ text: valid }));
   const controller = new AbortController();
-  const result = await within(t, swarmSearch({ ...f.options, timeoutMs: 12, signal: controller.signal }));
+  // timeoutMs covers the whole run (#1538), so real worker time must not consume it: the clock is virtual.
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const result = await swarmSearch({ ...f.options, timeoutMs: 12, signal: controller.signal });
   assert.equal(f.requests[0].request.timeoutMs, 12);
   assert.deepEqual(Object.keys(result.report.synthesis).sort(), ['model', 'provider']);
   assert.equal(result.report.synthesisFailure, undefined);
   // The source fixture may span several shards; compare with actual provider calls.
   assert.equal(result.report.usage.calls, byId['arcodex-cli'].complete.mock.callCount());
-  await delay(25);
+  t.mock.timers.tick(25);
   assert.equal(f.requests[0].request.signal.aborted, false, 'successful calls must not be aborted by a stale timer');
   assert.equal(getEventListeners(controller.signal, 'abort').length, 0);
+
+  // Workers spend 5 of the 12 ms; an unresponsive synthesizer gets only the remaining 7.
+  let started;
+  const synthesisStarted = new Promise(resolve => { started = resolve; });
+  f.synthesize('arcodex-cli', () => { started(); return new Promise(() => {}); });
+  const pending = swarmSearch({ ...f.options, timeoutMs: 12, onProgress: message => {
+    if (message.startsWith('synthesizing')) now += 5;
+  } });
+  await Promise.race([synthesisStarted, pending]);
+  const { signal } = f.requests[1].request;
+  t.mock.timers.tick(6);
+  assert.equal(signal.aborted, false, 'synthesis must keep the remaining time');
+  t.mock.timers.tick(1);
+  assert.equal(signal.aborted, true, 'the lower timeout must stop synthesis');
+  const timedOut = await pending;
+  assertRaw(timedOut, 'synthesis');
+  assert.equal(timedOut.report.synthesisFailure.code, 'ETIMEDOUT');
 });
 
 test('MCP returns nonempty content and its existing structured report after synthesis timeout', async t => {

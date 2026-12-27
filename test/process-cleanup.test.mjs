@@ -34,12 +34,15 @@ async function scratch(t) {
   return dir;
 }
 
+const testTimeoutMs = 15000;
+
 for (const mode of ['timeout', 'timeout-detached', 'abort', 'exit']) {
-  test(`FAILS_ON_OLD 979: ${mode} cleanup`, { timeout: 15000 }, async (t) => {
+  test(`FAILS_ON_OLD 979: ${mode} cleanup`, { timeout: testTimeoutMs }, async (t) => {
     const log = join(await scratch(t), 'pids');
     const record = `const fs=require('node:fs'),{spawn}=require('node:child_process');fs.appendFileSync(${JSON.stringify(log)},process.pid+'\\n');`;
     const launch = (code, detached = false) => `spawn(process.execPath,['-e',${JSON.stringify(code)}],{stdio:'inherit',detached:${detached}});`;
-    const linger = 'setTimeout(() => {}, 5000);';
+    // Survivors must outlive the test: a natural exit must not pass for cleanup.
+    const linger = `setTimeout(() => {}, ${testTimeoutMs + 5000});`;
     const branch = record + launch(record + linger) + linger;
     const worker = record + launch(branch, mode !== 'timeout') + `
 const ready = setInterval(() => {
@@ -50,13 +53,17 @@ const ready = setInterval(() => {
     if (${JSON.stringify(mode)} === 'exit') process.exit(2);
   });
 }, 10);` + linger;
+    const timed = mode.startsWith('timeout');
+    // The deadline runs on a virtual clock, which advances only after the parent confirms the whole tree is ready.
     const callerCode = `
+import { mock } from 'node:test';
 import { runProcess } from ${JSON.stringify(baseUrl)};
 const controller = new AbortController();
-process.on('message', () => controller.abort());
+if (${timed}) mock.timers.enable({ apis: ['setTimeout'] });
+process.on('message', () => ${timed} ? mock.timers.tick(1000) : controller.abort());
 try {
   await runProcess(process.execPath, ['-e', ${JSON.stringify(worker)}], {
-    timeoutMs: ${mode.startsWith('timeout') ? 1000 : 10000}, signal: controller.signal,
+    timeoutMs: ${timed ? 1000 : 10000}, signal: controller.signal,
   });
   throw Error('unexpected success');
 } catch (error) {
@@ -96,11 +103,10 @@ try {
       }
       await Promise.all([closed, controlClosed]);
     });
-    const readyDeadline = Date.now() + 3000;
-    while (!ready && Date.now() < readyDeadline) { await pids(); if (!ready) await delay(10); }
+    while (!ready && !exit && !t.signal.aborted) { await pids(); if (!ready) await delay(10); }
     assert.ok(ready && owned.length === 3, 'tree not ready');
     const readyAt = Date.now();
-    if (mode === 'abort') caller.send('abort');
+    if (mode !== 'exit') caller.send('stop');
     const error = await result;
     let livePids;
     do {
@@ -110,7 +116,7 @@ try {
       await delay(10);
     } while (Date.now() - error.errorAt < 400);
     assert.equal(error.name, 'ProviderError');
-    assert.match(error.message, mode.startsWith('timeout') ? /timed out/ : mode === 'abort' ? /aborted/ : /exited with code 2/);
+    assert.match(error.message, timed ? /timed out/ : mode === 'abort' ? /aborted/ : /exited with code 2/);
     if (mode === 'exit') {
       assert.match(error.stderr, /fixture ready/);
       assert.ok(error.errorAt - readyAt <= 400, 'worker error delayed');
