@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## [0.5.1] - 2026-12-27
+
+- README has a "How to update" section: one command for the Claude Code plugin, one for a clone (Codex, Antigravity), and how to go back to a previous version.
+- Every change of behavior now has to come with a new version and a note here; a test fails otherwise. So "already at the latest version" will no longer hide new code.
+- Before a release `npm run check:live` asks one real web and one real files question through Claude CLI.
+- Search itself did not change.
+- **What to do by hand:** update with `claude plugin marketplace update jumplego && claude plugin update swarm-search@jumplego`. The second half alone may still answer "already at the latest version" because Claude Code keeps a saved copy of the plugin list.
+
 ## [0.5.0] - 2026-12-27
 
 - Files search works on macOS for free: Claude, Codex and arcodex run on your subscription inside the system `sandbox-exec`. They cannot read your other files and can write only to a temporary folder and what they need to start.
