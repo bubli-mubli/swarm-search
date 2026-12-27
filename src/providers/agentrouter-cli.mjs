@@ -1,8 +1,8 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { hasBinary, runProcess, mergeSystem, ProviderError } from './base.mjs';
-import { codexCli } from './codex-cli.mjs';
+import { hasBinary, mergeSystem, ProviderError } from './base.mjs';
+import { codexCli, runCodex } from './codex-cli.mjs';
 
 const HTML_PAGE = /^\s*(?:<!doctype\s+html\b|<html\b|<head\b|<body\b)/i;
 
@@ -31,14 +31,14 @@ export const arcodexCli = {
   async complete({ system, prompt, model = this.defaultModel, web = false, timeoutMs, signal }) {
     const dir = await mkdtemp(join(tmpdir(), 'swarm-arcodex-')), outFile = join(dir, 'last.md');
     try {
-      const { stdout, stderr } = await runProcess('arcodex', this.buildArgs({ system, prompt, model, web, outFile }), { timeoutMs, signal });
+      const { diagnostics, log } = await runCodex('arcodex', this.buildArgs({ system, prompt, model, web, outFile }), { web, timeoutMs, signal });
       const text = (await readFile(outFile, 'utf8').catch(() => '')).trim();
       if (HTML_PAGE.test(text)) throw new ProviderError('HTML response instead of an answer', { stderr: text.slice(0, 500) });
       if (!text) {
-        const error = routerError(this.id, new ProviderError('empty response', { stderr: `${stdout}\n${stderr}` }));
+        const error = routerError(this.id, new ProviderError('empty response', { stderr: diagnostics }));
         if (error.status) throw error;
       }
-      return { text };
+      return { text, ...log };
     } catch (e) {
       if (e.provider === this.id) throw e;
       throw routerError(this.id, e);

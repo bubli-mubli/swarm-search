@@ -3,6 +3,7 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hasBinary, runProcess, ProviderError, mergeSystem } from './base.mjs';
+import { UNKNOWN_RETRIEVAL } from './tool-log.mjs';
 
 // Политика Gemini CLI, запрещающая сетевые инструменты (plan-режим их разрешает).
 export const NO_WEB_POLICY = ['google_web_search', 'web_fetch']
@@ -49,6 +50,6 @@ export const geminiCli = {
       throw new ProviderError('gemini-cli: could not parse JSON output', { provider: this.id, stderr: stdout.slice(0, 500) });
     }
     if (data.error) throw new ProviderError(`gemini-cli: ${data.error.message || JSON.stringify(data.error)}`, { provider: this.id });
-    return { text: String(data.response ?? '') };
+    return { text: String(data.response ?? ''), ...(web ? { retrieval: UNKNOWN_RETRIEVAL } : {}) };
   },
 };

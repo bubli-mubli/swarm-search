@@ -156,6 +156,12 @@ when page sources are missing or only a bare domain is available; `sourceIssues`
 Web research conservatively requires page URLs, so a homepage alone also receives this status.
 This status describes source completeness; quote verification remains a separate check.
 
+`report.workers[].retrieval` tells whether the worker really searched. It is absent when the engine
+reported pages it found or opened; `unknown` when the engine does not report that (codex, arcodex,
+agy, gemini, OpenRouter): the report is used and marked; `no-retrieval` when there was no search or it
+gave nothing: the report is never cited, and `retrievalReason` holds the cause when the engine names it.
+`unopenedUrls` lists addresses the worker wrote that Claude's search never found or opened.
+
 ```bash
 swarm-search run "как начать вайбкодинг с нуля" --serp --top-n 3 --region RU --json
 # --mode serp is equivalent to --serp

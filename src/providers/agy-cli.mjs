@@ -3,6 +3,7 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hasBinary, runProcess, ProviderError, mergeSystem } from './base.mjs';
+import { UNKNOWN_RETRIEVAL } from './tool-log.mjs';
 
 // agy не читает stdin; длиннее этого промпт уходит через файл, чтобы не упереться в лимит argv.
 const MAX_ARGV_PROMPT = 60_000;
@@ -63,6 +64,7 @@ export const agyCli = {
     return {
       text: String(data.response ?? ''),
       usage: { inputTokens: data.usage?.input_tokens, outputTokens: data.usage?.output_tokens },
+      ...(web ? { retrieval: UNKNOWN_RETRIEVAL } : {}),
     };
   },
 };
