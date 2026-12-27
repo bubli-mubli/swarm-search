@@ -1,0 +1,14 @@
+{"type":"thread.started","thread_id":"01a2b8e5-8540-7621-8e0b-151f9e7cf5f1"}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"item_0","type":"web_search","id":"ws_1","query":"Node.js latest LTS","action":{"type":"search","query":"Node.js latest LTS","queries":["Node.js latest LTS"]}}}
+{"type":"item.completed","item":{"id":"item_0","type":"web_search","id":"ws_1","query":"Node.js latest LTS","action":{"type":"search","query":"Node.js latest LTS","queries":["Node.js latest LTS"]}}}
+{"type":"item.started","item":{"id":"item_1","type":"web_search","id":"ws_2","query":"https://nodejs.org/en/about/previous-releases","action":{"type":"open_page","url":"https://nodejs.org/en/about/previous-releases"}}}
+{"type":"item.completed","item":{"id":"item_1","type":"web_search","id":"ws_2","query":"https://nodejs.org/en/about/previous-releases","action":{"type":"open_page","url":"https://nodejs.org/en/about/previous-releases"}}}
+{"type":"item.started","item":{"id":"item_2","type":"web_search","id":"ws_3","query":"https://nodejs.org/en/failed","action":{"type":"open_page","url":"https://nodejs.org/en/failed"}}}
+{"type":"item.completed","item":{"id":"item_2","type":"web_search","id":"ws_3","query":"https://nodejs.org/en/failed","action":{"type":"open_page","url":"https://nodejs.org/en/failed"}}}
+{"type":"item.started","item":{"id":"item_3","type":"web_search","id":"ws_4","query":"'LTS' in https://nodejs.org/en/about/previous-releases","action":{"type":"find_in_page","url":"https://nodejs.org/en/about/previous-releases","pattern":"LTS"}}}
+{"type":"item.completed","item":{"id":"item_3","type":"web_search","id":"ws_4","query":"'LTS' in https://nodejs.org/en/about/previous-releases","action":{"type":"find_in_page","url":"https://nodejs.org/en/about/previous-releases","pattern":"LTS"}}}
+{"type":"item.started","item":{"id":"item_4","type":"web_search","id":"ws_5","query":"","action":{"type":"open_page"}}}
+{"type":"item.completed","item":{"id":"item_4","type":"web_search","id":"ws_5","query":"","action":{"type":"open_page"}}}
+{"type":"item.completed","item":{"id":"item_5","type":"agent_message","text":"Node.js 26 (https://nodejs.org/en/about/previous-releases)"}}
+{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":1,"reasoning_output_tokens":0}}

@@ -1,6 +1,7 @@
 // OpenRouter (OPENROUTER_API_KEY) — любая модель через OpenAI-совместимый chat/completions.
 // Веб-поиск включается суффиксом `:online` у модели.
 import { postJson } from './base.mjs';
+import { UNKNOWN_RETRIEVAL } from './tool-log.mjs';
 
 export const openrouterApi = {
   id: 'openrouter',
@@ -36,6 +37,7 @@ export const openrouterApi = {
     return {
       text: data.choices?.[0]?.message?.content ?? '',
       usage: { inputTokens: data.usage?.prompt_tokens, outputTokens: data.usage?.completion_tokens, costUsd: data.usage?.cost },
+      ...(web ? { retrieval: UNKNOWN_RETRIEVAL } : {}),
     };
   },
 };

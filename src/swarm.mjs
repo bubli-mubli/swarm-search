@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { access, constants } from 'node:fs/promises';
 import { relative, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { verifyWorkerSources, sourceEvidence, stripVerification, verificationMark } from './web-verification.mjs';
+import { URL_RE, verifyWorkerSources, sourceEvidence, stripVerification, verificationMark } from './web-verification.mjs';
 import { hasAnswerContent } from './answer-content.mjs';
 import { needsPageReading, readsPages, pageReadingResult, pageReadingNote } from './page-reading.mjs';
 import { responseFormat, extractRefs } from './response-format.mjs';
@@ -70,7 +70,10 @@ const FILES_API_BY_CLI = new Map([
 ]);
 const FILES_API_HINT = 'configure an API provider (CLI: --provider anthropic, openai or google; MCP: provider)';
 const isNoRetrieval = (r) => r?.retrieval === 'no-retrieval';
-const noRetrievalTag = (r) => isNoRetrieval(r) ? ' [no-retrieval: no sources]' : '';
+// Движок не сообщает, что открыл: это незнание, а не отсутствие источников.
+const isUnknownRetrieval = (r) => r?.retrieval === 'unknown';
+const retrievalTag = (r) => isNoRetrieval(r) ? ' [no-retrieval: no sources]'
+  : isUnknownRetrieval(r) ? ' [retrieval unknown: provider does not report opened pages]' : '';
 
 function canDisableFilesWeb({ provider, model = provider.defaultModel }) {
   return !provider.webAlwaysOn && (provider.id !== 'openrouter' || !model?.endsWith(':online'));
@@ -123,10 +126,20 @@ function rawTextBlock(text) {
   return `${fence}\n${body}\n${fence}`;
 }
 
+const unopenedNote = (r) => r.unopenedUrls?.length
+  ? `\n\nAddresses the search tool never found or opened:\n${r.unopenedUrls.map(url => `- ${url}`).join('\n')}` : '';
+
+// Текст отчёта без адресов, которых не было в журнале поиска; открытые самим кодом с найденной цитатой остаются.
+function withoutUnopened(report) {
+  const text = report.text || '';
+  const unopened = new Set((report.unopenedUrls || []).filter(url => sourceEvidence(url, [report]).verified !== 'yes'));
+  return unopened.size ? text.replace(URL_RE, url => unopened.has(url.replace(/[.,;:!?]+$/, '')) ? '' : url) : text;
+}
+
 function rawWorkerReports(reports, mode, russian) {
   // Markdown retains the usual source filtering; full texts stay in the structured report.
   return (russian ? '## Исходные отчёты воркеров' : '## Raw worker reports') + '\n\n' + reports.map(r =>
-    `### Worker ${r.id} (${r.provider}${r.model ? `:${r.model}` : ''})${noRetrievalTag(r)}\n` +
+    `### Worker ${r.id} (${r.provider}${r.model ? `:${r.model}` : ''})${retrievalTag(r)}\n` +
     `_[untrusted source: ${mode === 'files' ? 'files' : 'web pages'} via worker reports]_\n\n` +
     rawTextBlock(`${russian ? 'Задание' : 'Task'}: ${r.label}\n\n${r.ok ? synthesisReportText(r) : r.error || 'Worker failed'}`),
   ).join('\n\n');
@@ -134,6 +147,21 @@ function rawWorkerReports(reports, mode, russian) {
 
 function noAnswerLine(failed, total, russian) {
   return `${russian ? 'ответа нет — сбои воркеров' : 'No answer — workers failed'}: ${failed}/${total}`;
+}
+
+// Воркеры ответили, но ни один не искал: движок сам сообщил, почему поиска не было.
+function searchMissingLine(reports, russian) {
+  const answered = reports.filter(r => r.ok);
+  if (!answered.length || !answered.every(r => r.retrievalReason)) return '';
+  const describe = ({ provider, retrievalReason: { reason, detail } }) => `${provider}: ${{
+    not_called: russian ? 'движок не вызвал инструмент поиска' : 'the engine did not call its search tool',
+    failed: russian ? `вызовы поиска не удались (${detail})` : `search calls failed (${detail})`,
+    no_results: russian ? 'поиск не вернул ни одного адреса' : 'the search returned no addresses',
+  }[reason]}`;
+  const ran = answered.every(r => r.retrievalReason.reason === 'no_results');
+  const title = ran ? (russian ? 'Поиск прошёл, но источников не дал' : 'Search ran but gave no sources')
+    : (russian ? 'Поиск не состоялся' : 'Search did not run');
+  return `${title}: ${[...new Set(answered.map(describe))].join('; ')}`;
 }
 
 // Причина по каждому движку одной строкой: последний отказ движка среди всех воркеров.
@@ -415,6 +443,9 @@ const SYNTH_SYSTEM =
   'Preserve unverified reasons and treat those claims as unconfirmed; never promote them to verified. ' +
   'Source provenance gives source_url, fetched_at and status per finding; null fetched_at means no source fetch was made. ' +
   'Worker reports marked [no-retrieval: no sources] have no retrieved evidence: never cite them as [n] sources and never list them in Sources; mention them only as explicitly unsourced context. ' +
+  'Worker reports marked [retrieval unknown: ...] come from a provider that does not report which pages it opened. This is not evidence that sources are missing: ' +
+  'use these reports, cite their URLs as [n] sources and say that opening the pages is unconfirmed. ' +
+  'Never cite addresses listed under "Addresses the search tool never found or opened" and never list them in Sources. ' +
   'For unavailable sources, explicitly say the answer is incomplete, list the missing URLs and do not guess their facts. ' +
   'Source outcomes distinguish ok_empty (a successful empty result) from timeout, http_error, rate_limit, auth, auth_error, network_error, parse_error and unknown_error. ' +
   'Report the number and reasons of failed source checks separately from empty results; failures never establish that nothing exists. ' +
@@ -759,7 +790,7 @@ const NOT_FOUND_MARK = ' — **source not found in worker reports**';
  */
 export function verifySources(text, reports) {
   const citableReports = reports.filter((r) => typeof r === 'string' || !isNoRetrieval(r));
-  const index = refIndex(citableReports.map((r) => (typeof r === 'string' ? r : r.text || '')).join('\n'));
+  const index = refIndex(citableReports.map((r) => (typeof r === 'string' ? r : withoutUnopened(r))).join('\n'));
   const { lines, head, cited, entries } = SYNTH_FORMAT.parse(stripVerification(text));
   const verification = [];
   const bodyEnd = head === -1 ? lines.length : head;
@@ -1343,7 +1374,8 @@ async function runSwarm(opts, { paths, mode, search }) {
         status: ok ? sourceStatus(value.facts, value.status) : 'unavailable',
         facts: ok ? value.facts : [],
         ...(ok ? { sourceVerification: value.sourceVerification } : {}),
-        ...(ok && mode === 'web' ? { sources: value.sources, retrievedSources: value.retrievedSources, sourceIssues: value.sourceIssues } : {}),
+        ...(ok && mode === 'web' ? { sources: value.sources, retrievedSources: value.retrievedSources, sourceIssues: value.sourceIssues,
+          ...(value.unopenedUrls.length ? { unopenedUrls: value.unopenedUrls } : {}) } : {}),
         ...(ok && value.retriedFrom ? { retriedFrom: value.retriedFrom } : {}),
       };
       if (report.ok && report.sourceResult.status === 'ok' &&
@@ -1356,8 +1388,10 @@ async function runSwarm(opts, { paths, mode, search }) {
       const hasSources = mode === 'web'
         ? report.retrievedSources > 0
         : Boolean(fileRanges && reportHasFileCitation(report.text, fileRanges));
+      const retrieval = mode === 'web' && ok && !hasSources ? value.retrieval : null;
+      if (retrieval?.state === 'none') report.retrievalReason = { reason: retrieval.reason, ...(retrieval.detail ? { detail: retrieval.detail } : {}) };
       if (report.ok && isUseful(report) && !hasSources) {
-        report.retrieval = 'no-retrieval';
+        report.retrieval = retrieval?.state === 'unknown' ? 'unknown' : 'no-retrieval';
       }
       return { ...report, sourceResults: workerSourceResults(report) };
     });
@@ -1490,8 +1524,8 @@ async function runSwarm(opts, { paths, mode, search }) {
 
   // Отчёт воркера в промпте: заголовок с моделью, текст — в data-обёртке с нейтрализованными ролями.
   const reportBlock = (r, prefix = 'Worker') =>
-    `### ${prefix} ${r.id} (${r.provider}${r.model ? `:${r.model}` : ''})${noRetrievalTag(r)}${r.status !== 'ok' && r.sourceResult.status !== 'ok_empty' ? ` [${r.status}: source coverage incomplete]` : ''}\n` +
-    wrapUntrusted(`Report label: ${r.label}\n${reportProvenance(r)}`, dataTag, `${prefix.toLowerCase()} ${r.id} report`);
+    `### ${prefix} ${r.id} (${r.provider}${r.model ? `:${r.model}` : ''})${retrievalTag(r)}${r.status !== 'ok' && r.sourceResult.status !== 'ok_empty' ? ` [${r.status}: source coverage incomplete]` : ''}\n` +
+    wrapUntrusted(`Report label: ${r.label}\n${reportProvenance(r)}${unopenedNote(r)}`, dataTag, `${prefix.toLowerCase()} ${r.id} report`);
   const gapsBlock = (reports) => {
     const missing = unavailableSources(reports);
     const outcomes = '\n\n## Source outcomes\n' +
@@ -1560,7 +1594,7 @@ async function runSwarm(opts, { paths, mode, search }) {
           .filter((o) => o.id !== r.id)
           .map((o, k) => {
             const name = `Report ${String.fromCharCode(65 + k)}`;
-            return `### ${name} — quoted report${noRetrievalTag(o)}\n${wrapUntrusted(`Report label: ${o.label}\n${reportProvenance(o)}`, dataTag, name)}`;
+            return `### ${name} — quoted report${retrievalTag(o)}\n${wrapUntrusted(`Report label: ${o.label}\n${reportProvenance(o)}${unopenedNote(o)}`, dataTag, name)}`;
           })
           .join('\n\n');
         return {
@@ -1715,6 +1749,13 @@ async function runSwarm(opts, { paths, mode, search }) {
     answer = `${search?.message ?? noAnswerLine(unanswered1, round1.length, russian)}\n\n${coverageNote}${abstentionNote}${answer}`.trimEnd();
   }
 
+  const searchMissing = mode === 'web' ? searchMissingLine(allReports, russian) : '';
+  if (searchMissing) {
+    const [first, ...rest] = answer.split('\n');
+    answer = insufficientCoverage || synthesisFailure || synthesisAbstained
+      ? [first, searchMissing, ...rest].join('\n') : `${searchMissing}\n\n${answer}`;
+  }
+
   const missedPaths = search ? pathIssues(search, russian) : '';
   if (missedPaths && !search.message) {
     answer = `${russian ? 'Не просмотрены пути' : 'Paths not scanned'}: ${missedPaths}.\n\n${answer}`;
@@ -1757,10 +1798,12 @@ async function runSwarm(opts, { paths, mode, search }) {
     ? `budget: auto (${fixedWorkers ? `${fixedWorkers} workers` : `up to ${DEFAULTS.maxAutoWorkers} workers`}, ${roundLabel(rounds)})`
     : `budget: ${budget.mode} (${budget.workers} worker${budget.workers === 1 ? '' : 's'}, ${roundLabel(budget.rounds)})`;
   const noRetrievalCount = allReports.filter(isNoRetrieval).length;
+  const unknownRetrievalCount = allReports.filter(isUnknownRetrieval).length;
   const noRetrievalNote = ` · no-retrieval: ${noRetrievalCount}/${allReports.length} (${allReports.length ? Math.round(noRetrievalCount * 100 / allReports.length) : 0}%)`;
   const footer =
     `\n\n---\n_swarm-search · mode: ${mode} · workers: ${round1.length} (${plannedBy}; ${useful1.length} useful, ${unanswered1} failed${empty1.length ? `, incl. ${empty1.length} empty` : ''}) · ${budgetNote}` +
     noRetrievalNote +
+    (unknownRetrievalCount ? ` · retrieval unknown: ${unknownRetrievalCount}/${allReports.length}` : '') +
     (rounds === 2 ? ` · round 2: ${round2Note}` : '') +
     (retried ? ` · retried ${retried}` : '') +
     (mode === 'web' ? ` · status: ${status}` : '') +
