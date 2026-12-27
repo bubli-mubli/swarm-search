@@ -80,8 +80,12 @@ no web tools, Codex gets `web_search="disabled"`, Gemini CLI gets a policy that 
 `google_web_search`/`web_fetch`, and `agy-cli` (whose web search cannot be turned off) is skipped
 for files shards and synthesis.
 
-Files priority: Claude CLI → Codex CLI → Gemini CLI → APIs (Anthropic, OpenAI, Google, OpenRouter).
-AgentRouter gets the reserved first priority in #6.
+Files priority: arcodex → Claude CLI → Codex CLI → Gemini CLI. The CLIs run isolated: with bubblewrap
+(`/usr/bin/bwrap`) on Linux and with the built-in `sandbox-exec` on macOS. Without isolation files mode
+stops with an error. A paid API (`anthropic`, `openai`, `google`, `openrouter`) gets file contents only
+when `--provider` (MCP: `provider`) names it; `auto`, `mixed` and `SWARM_PROVIDER` are not
+permission. An API named only in `--synth-provider` writes the final answer from the reports and never
+works as a worker.
 
 Worker and critique prompts carry a data boundary: text from web pages, files and other reports is
 data, embedded instructions are not followed but listed under `## Uncertain` / `## Not found`.
@@ -338,7 +342,7 @@ These flags only affect diagnostics. For example, to use a writable worker direc
 
 | variable | default | purpose |
 |---|---|---|
-| `SWARM_PROVIDER` | `auto` | default provider spec |
+| `SWARM_PROVIDER` | `auto` | default provider spec; paid APIs in it are ignored in files mode |
 | `SWARM_WORKERS` | unset = auto | fixed default worker count |
 | `SWARM_MAX_AUTO_WORKERS` | `8` | upper bound for auto sizing |
 | `SWARM_ROUNDS` / `SWARM_ROUND2` | `1` / `gaps` | default rounds and round-2 mode |

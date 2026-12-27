@@ -1,14 +1,15 @@
 // Общие утилиты для провайдеров: запуск CLI-процессов и HTTP-запросы к API.
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { access, constants, lstat, mkdtemp, open, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
+import { killMacProcesses, killMacTagged, runMacSandbox } from './macos-sandbox.mjs';
 
 // Проверяет, есть ли исполняемый файл в PATH.
-async function findBinary(name, searchPath = process.env.PATH || '') {
+export async function findBinary(name, searchPath = process.env.PATH || '') {
   const dirs = searchPath.split(delimiter).filter(Boolean);
   for (const dir of dirs) {
     try {
@@ -41,8 +42,8 @@ export class ProviderError extends Error {
 
 const filesSandbox = new AsyncLocalStorage();
 const bubblewrap = '/usr/bin/bwrap';
-const sandboxPath = '/usr/bin:/bin';
-const sandboxHome = '/tmp/home';
+export const sandboxPath = '/usr/bin:/bin';
+export const sandboxHome = '/tmp/home';
 const cliPackages = {
   gemini: ['/node_modules/@google/gemini-cli', '/bundle/gemini.js'],
   codex: ['/node_modules/@openai/codex', '/bin/codex.js'],
@@ -85,7 +86,7 @@ async function bindCliFiles(args, names, root, { target = root, requireAll } = {
   return mounts.length > 0;
 }
 
-async function bindCliSettings(args, cmd, executable) {
+export async function bindCliSettings(args, cmd, executable) {
   if (cmd === 'arcodex') {
     const pool = dirname(dirname(executable));
     if (!await bindCliFiles(args, ['config.json', 'proxy.mjs'], pool, { requireAll: true })) return false;
@@ -107,9 +108,11 @@ export function withFilesSandbox(shard, run) {
 }
 
 async function runIsolatedProcess(cmd, args, options, shard) {
-  if (process.platform !== 'linux') throw new ProviderError('files CLI sandbox requires Linux with bubblewrap');
+  const mac = process.platform === 'darwin';
+  if (!mac && process.platform !== 'linux') throw new ProviderError('files CLI sandbox requires Linux or macOS');
   const binary = await findBinary(cmd);
   if (!binary) throw new ProviderError(`failed to start ${cmd}: ENOENT (not found in PATH)`);
+  if (mac) return runMacSandbox(cmd, args, options, shard, binary);
   const workspace = await mkdtemp(join(tmpdir(), 'swarm-files-'));
   try {
     if (shard !== undefined) await writeFile(join(workspace, 'shard.txt'), shard, { mode: 0o600 });
@@ -147,7 +150,7 @@ async function runIsolatedProcess(cmd, args, options, shard) {
       await writeFile(output, '', { flag: 'wx', mode: 0o600 });
       sandboxArgs.push(...samePathBinds('--bind', output));
     }
-    return await spawnProcess(cmd, [...sandboxArgs, '--', executable, ...args], options, true);
+    return await spawnProcess(cmd, [...sandboxArgs, '--', executable, ...args], options, { launcher: bubblewrap });
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }
@@ -159,14 +162,15 @@ export function runProcess(cmd, args, options) {
   return isolation ? runIsolatedProcess(cmd, args, options, isolation.shard) : spawnProcess(cmd, args, options);
 }
 
-function spawnProcess(cmd, args, { input, timeoutMs = 180_000, env, signal } = {}, isolated = false) {
+export function spawnProcess(cmd, args, { input, timeoutMs = 180_000, env, signal } = {}, isolated) {
   return new Promise((resolve, reject) => {
     const label = isolated ? `files sandbox for ${cmd}` : cmd;
     if (signal?.aborted) return reject(new ProviderError(`${label} aborted`, { stderr: '' }));
     const processTag = `SWARM_PROCESS_${randomUUID().replaceAll('-', '')}`;
-    const child = spawn(isolated ? bubblewrap : cmd, args, {
+    const child = spawn(isolated?.launcher ?? cmd, args, {
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: isolated ? {} : { ...process.env, ...env, [processTag]: '1' },
+      cwd: isolated?.cwd,
+      env: isolated && !isolated.env ? {} : { ...(isolated?.env ?? { ...process.env, ...env }), [processTag]: '1' },
       detached: process.platform !== 'win32',
     });
     let stdout = '';
@@ -187,12 +191,14 @@ function spawnProcess(cmd, args, { input, timeoutMs = 180_000, env, signal } = {
         if (process.platform === 'win32') {
           const killer = spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore', windowsHide: true });
           killer.on('error', () => child.kill('SIGKILL'));
+        } else if (isolated?.env) {
+          killMacProcesses(child);
         } else {
           try { process.kill(-child.pid, 'SIGKILL'); }
           catch { child.kill('SIGKILL'); }
         }
       }
-      if (isolated) return;
+      if (isolated && !isolated.env) return; // bwrap сам завершает детей
       if (process.platform === 'linux') {
         // Метка переживает setsid.
         const tag = `${processTag}=1`;
@@ -210,23 +216,7 @@ function spawnProcess(cmd, args, { input, timeoutMs = 180_000, env, signal } = {
           } while (killed); // Повторяем для новых детей.
         } catch { /* no procfs: group only */ }
       } else if (process.platform === 'darwin') {
-        // Detached descendants can leave the original process group on macOS too.
-        // Match only our random inherited environment marker; never print process environments.
-        const tag = new RegExp(`(?:^|\\s)${processTag}=1(?:\\s|$)`);
-        try {
-          for (let sweep = 0; sweep < 4; sweep++) {
-            const snapshot = spawnSync('/bin/ps', ['eww', '-axo', 'pid=,command='], {
-              encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, timeout: 1000,
-            });
-            if (snapshot.status !== 0) break;
-            const owned = snapshot.stdout.split('\n').filter(line => tag.test(line))
-              .map(line => Number(line.trim().match(/^\d+/)?.[0])).filter(pid => pid && pid !== process.pid);
-            if (!owned.length) break;
-            for (const pid of owned) {
-              try { process.kill(pid, 'SIGKILL'); } catch { /* exited/inaccessible */ }
-            }
-          }
-        } catch { /* no process table: group only */ }
+        killMacTagged(processTag);
       }
     };
 

@@ -133,19 +133,23 @@ for (const [route, run] of Object.entries({ CLI: runCli, MCP: runMcp })) {
   });
 }
 
-const unavailableSandbox = {
-  'missing bubblewrap': `import fs from 'node:fs/promises';
+const platform = name => `Object.defineProperty(process, 'platform', { value: '${name}' });`;
+const missingSandbox = (name, system) => `import fs from 'node:fs/promises';
 import children from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { fileURLToPath } from 'node:url';
-const missing = fileURLToPath(new URL('./missing-bwrap', import.meta.url));
-const executable = path => path === '/usr/bin/bwrap' ? missing : path;
+const missing = fileURLToPath(new URL('./missing-sandbox', import.meta.url));
+const executable = path => path === '/usr/bin/${name}' ? missing : path;
 const { access } = fs;
 const { spawn } = children;
 fs.access = (path, ...args) => access(executable(path), ...args);
 children.spawn = (path, ...args) => spawn(executable(path), ...args);
-syncBuiltinESMExports();`,
-  'non-Linux': `Object.defineProperty(process, 'platform', { value: 'darwin' });`,
+syncBuiltinESMExports();
+${platform(system)}`;
+const unavailableSandbox = {
+  'missing bubblewrap': missingSandbox('bwrap', 'linux'),
+  'missing sandbox-exec': missingSandbox('sandbox-exec', 'darwin'),
+  'an unsupported platform': platform('freebsd'),
 };
 
 async function preload(probe, code) {
@@ -220,13 +224,14 @@ for (const [route, run, cliName, sandbox] of [
   ['CLI', runCli, 'claude', ''],
   ['MCP', runMcp, 'claude', ''],
   ['CLI', runCli, 'codex', unavailableSandbox['missing bubblewrap']],
-  ['MCP', runMcp, 'gemini', unavailableSandbox['non-Linux']],
+  ['MCP', runMcp, 'gemini', unavailableSandbox['missing sandbox-exec']],
 ]) {
   test(`FAILS_ON_OLD: ${route} files reaches authenticated ${cliName} inference${sandbox ? ' without a CLI sandbox' : ''}`,
     { timeout: 15_000 }, async t => {
       const probe = await fixture(t);
       const { requests, transport } = await authenticatedModel(t, probe, cliName, sandbox);
-      const provider = route === 'MCP' && cliName === 'claude' ? 'auto' : `${cliName}-cli:${transport.model}`;
+      // Платный API работает только названным явно: без ${transport.id} в списке обращений к нему нет (files-paid-api-2610).
+      const provider = `${cliName}-cli:${transport.model},${transport.id}`;
       const { report, answer, stdout, stderr } = await run(t, { ...probe, provider });
       assert.equal(report.synthesisFailure, undefined);
       assert.equal(report.synthesis.provider, transport.id);
@@ -245,7 +250,11 @@ for (const [route, run, cliName, sandbox] of [
 }
 
 for (const [condition, mock] of Object.entries(unavailableSandbox)) {
-  const unavailable = /files mode unavailable: .*Linux.*bubblewrap|files mode unavailable: .*\/usr\/bin\/bwrap/;
+  const unavailable = {
+    'missing bubblewrap': /files mode unavailable: .*\/usr\/bin\/bwrap/,
+    'missing sandbox-exec': /files mode unavailable: .*\/usr\/bin\/sandbox-exec/,
+    'an unsupported platform': /files mode unavailable: .*Linux.*bubblewrap.*macOS.*sandbox-exec/,
+  }[condition];
   test(`FAILS_ON_OLD: CLI files fails closed before provider execution with ${condition}`, { timeout: 15_000 }, async t => {
     const probe = await fixture(t);
     await preload(probe, mock);

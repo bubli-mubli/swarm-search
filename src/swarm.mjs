@@ -1,9 +1,9 @@
 // Пайплайн swarm search: план → параллельные воркеры → (второй раунд) → синтез итога.
-import { resolveProviders, detectAvailable, byId } from './providers/index.mjs';
+import { resolveProviders, detectAvailable, byId, filesProvidersHelp, namedApis } from './providers/index.mjs';
 import { withFilesSandbox } from './providers/base.mjs';
+import { filesSandboxIssue } from './providers/macos-sandbox.mjs';
 import { collectFiles, assertPathsAllowed, buildShards, rankFiles } from './corpus.mjs';
 import { randomBytes } from 'node:crypto';
-import { access, constants } from 'node:fs/promises';
 import { relative, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { URL_RE, verifyWorkerSources, sourceEvidence, stripVerification, verificationMark } from './web-verification.mjs';
@@ -68,7 +68,7 @@ export function resolveBudget(opts = {}) {
 const FILES_API_BY_CLI = new Map([
   ['claude-cli', 'anthropic'], ['codex-cli', 'openai'], ['gemini-cli', 'google'],
 ]);
-const FILES_API_HINT = 'configure an API provider (CLI: --provider anthropic, openai or google; MCP: provider)';
+const FILES_API_HINT = 'name a paid API provider yourself (CLI: --provider anthropic, openai, google or openrouter; MCP: provider)';
 const isNoRetrieval = (r) => r?.retrieval === 'no-retrieval';
 // Движок не сообщает, что открыл: это незнание, а не отсутствие источников.
 const isUnknownRetrieval = (r) => r?.retrieval === 'unknown';
@@ -77,16 +77,6 @@ const retrievalTag = (r) => isNoRetrieval(r) ? ' [no-retrieval: no sources]'
 
 function canDisableFilesWeb({ provider, model = provider.defaultModel }) {
   return !provider.webAlwaysOn && (provider.id !== 'openrouter' || !model?.endsWith(':online'));
-}
-
-async function filesSandboxIssue() {
-  if (process.platform !== 'linux') return `CLI isolation requires Linux with bubblewrap (running on ${process.platform})`;
-  const sandbox = '/usr/bin/bwrap';
-  try {
-    await access(sandbox, constants.X_OK);
-  } catch (error) {
-    return `CLI isolation requires executable bubblewrap at ${sandbox} (${error.code})`;
-  }
 }
 
 // Таймер адаптера недостаточен: complete() может не завершиться даже после abort.
@@ -981,7 +971,10 @@ async function runSwarm(opts, { paths, mode, search }) {
   const explicitProvider = Boolean(opts.provider && !['', 'auto'].includes(opts.provider.trim()));
   const automatic = !explicitProvider;
   const available = mode === 'files' ? await detectAvailable({ mode }) : undefined;
-  const selection = { mode, available, remote: opts.remote, includeFallbacks: automatic };
+  // Платный API, названный только в synthProvider, получает один синтез и никогда не становится воркером.
+  const allowedApis = namedApis(opts.provider);
+  const synthApis = new Set([...allowedApis, ...namedApis(opts.synthProvider)]);
+  const selection = { mode, available, remote: opts.remote, includeFallbacks: automatic, allowedApis };
   const pool = await resolveProviders(opts.provider, selection);
   // В auto модель переопределяет основной слот; fallback использует модель своего провайдера.
   let slots = pool.map((slot, index) => ({
@@ -991,6 +984,8 @@ async function runSwarm(opts, { paths, mode, search }) {
   }));
   const skippedProviders = [];
   if (mode === 'files') {
+    const ignoredApis = explicitProvider ? [] : [...namedApis(process.env.SWARM_PROVIDER)];
+    if (ignoredApis.length) progress(`files mode: ignoring ${ignoredApis.join(', ')} from SWARM_PROVIDER (paid API; name it in --provider to use it)`);
     // В шардах код и конфиги пользователя: провайдер, у которого веб не выключается, стал бы каналом утечки.
     const offline = slots.filter(canDisableFilesWeb);
     if (!offline.length) throw new Error(`files mode: ${slots.map((s) => s.provider.id).join(', ')} cannot run without web access; choose --provider arcodex-cli, claude-cli, codex-cli or gemini-cli`);
@@ -1046,7 +1041,7 @@ async function runSwarm(opts, { paths, mode, search }) {
 
   const synthAutomatic = opts.synthProvider ? ['', 'auto'].includes(opts.synthProvider.trim()) : automatic;
   const synthPool = opts.synthProvider
-    ? await resolveProviders(opts.synthProvider, { ...selection, includeFallbacks: synthAutomatic }) : slots;
+    ? await resolveProviders(opts.synthProvider, { ...selection, includeFallbacks: synthAutomatic, allowedApis: synthApis }) : slots;
   const synth = opts.synthProvider
     ? { ...synthPool[0] }
     : { provider: slots[0].provider, model: slots[0].model };
@@ -1054,6 +1049,7 @@ async function runSwarm(opts, { paths, mode, search }) {
   if (mode === 'files' && !canDisableFilesWeb(synth)) throw new Error(`files mode: synthesis on ${synth.provider.id} cannot run without web access; choose --synth-provider auto or an offline provider`);
   if (opts.remote && synth.provider.localFiles) throw new Error(`remote clients: synthesis on ${synth.provider.id} can read the server's disk`);
   const compatible = slot => (mode !== 'files' || canDisableFilesWeb(slot)) && (!opts.remote || !slot.provider.localFiles);
+  const permitted = ({ provider }, apis = allowedApis) => mode !== 'files' || provider.kind !== 'api' || apis.has(provider.id);
   const workerSpec = opts.provider || process.env.SWARM_PROVIDER || '';
   const workerModelList = workerSpec.includes(',') && slots.length > 1;
   const synthModelFallbacks = (opts.synthProvider || workerSpec).includes(',')
@@ -1068,21 +1064,21 @@ async function runSwarm(opts, { paths, mode, search }) {
   const attempts = [];
   const failures = new Map();
   const soft404Cache = new Map();
-  const fallbacks = (available ?? []).map(provider => ({ provider, model: provider.defaultModel })).filter(compatible);
+  const fallbacks = (available ?? []).map(provider => ({ provider, model: provider.defaultModel })).filter(slot => compatible(slot) && permitted(slot));
   const isCli = ({ provider }) => provider.kind === 'cli';
   const sandboxIssue = mode === 'files' && [...slots, ...synthPool, ...fallbacks].some(isCli)
     ? await filesSandboxIssue() : undefined;
   if (sandboxIssue) {
     if (![...slots, ...fallbacks].some(slot => !isCli(slot))) {
-      throw new Error(`files mode unavailable: ${sandboxIssue}. Install bubblewrap on Linux or ${FILES_API_HINT}. No unsandboxed CLI will run.`);
+      const fix = process.platform === 'darwin' ? 'Run swarm-search from a regular macOS terminal, outside other sandboxes,' : 'Install bubblewrap on Linux';
+      throw new Error(`files mode unavailable: ${sandboxIssue}. ${fix} or ${FILES_API_HINT}. No unsandboxed CLI will run.\n` +
+        filesProvidersHelp(available, { allowedApis, remote: opts.remote, issue: 'installed, but cannot be isolated' }));
     }
     progress(`files mode: ${sandboxIssue}; using API providers only`);
   }
-  const filesApis = new Map(fallbacks.filter(({ provider }) => provider.kind === 'api')
-    .map(({ provider }) => [provider.id, provider]));
-  const filesQueue = candidates => candidates.filter(compatible).flatMap(slot => {
+  const filesQueue = (candidates, apis) => candidates.filter(slot => compatible(slot) && permitted(slot, apis)).flatMap(slot => {
     if (!isCli(slot)) return [slot];
-    const api = filesApis.get(FILES_API_BY_CLI.get(slot.provider.id));
+    const api = available.find(({ id }) => id === FILES_API_BY_CLI.get(slot.provider.id) && apis.has(id));
     const offline = sandboxIssue ? [] : [slot];
     if (!api) return offline;
     const model = slot.provider.id === 'claude-cli' && !slot.model?.startsWith('claude-')
@@ -1096,7 +1092,8 @@ async function runSwarm(opts, { paths, mode, search }) {
     const callSignal = limits.signal ?? signal;
     const callTimeoutMs = Math.min(timeoutMs, limits.timeoutMs ?? timeoutMs);
     const { modelFallbacks = [] } = limits;
-    const queue = mode === 'files' ? filesQueue([slot, ...slots, ...fallbacks]) : [slot];
+    const stageApis = stage.startsWith('synthesis') ? synthApis : allowedApis;
+    const queue = mode === 'files' ? filesQueue([slot, ...slots, ...fallbacks], stageApis) : [slot];
     const unavailableProviders = new Set();
     let usingModelFallbacks = false;
     let emptyResponse;
@@ -1137,7 +1134,7 @@ async function runSwarm(opts, { paths, mode, search }) {
         attempts.push(attempt);
         const modelUnavailable = hasModelFallbacks && isModelUnavailable(err, attempt.sourceResult);
         if (modelUnavailable && index === 0 && modelFallbacks.length) {
-          queue.splice(1, queue.length - 1, ...filesQueue(modelFallbacks));
+          queue.splice(1, queue.length - 1, ...filesQueue(modelFallbacks, stageApis));
           usingModelFallbacks = true;
         }
         if (!modelUnavailable) failures.set(provider.id, attempt);
@@ -1160,8 +1157,9 @@ async function runSwarm(opts, { paths, mode, search }) {
     const failedAttempts = hasModelFallbacks ? new Set([...failures.values(), ...stageAttempts]) : failures.values();
     const reasons = [...failedAttempts].map(a => `- ${a.provider}: ${a.error}${a.stderr ? `\n${a.stderr}` : ''}`);
     const cliHint = sandboxIssue ? `CLI isolation unavailable: ${sandboxIssue}.` :
-      'Sandboxed CLI workers cannot use the network or saved logins.';
-    throw Object.assign(new Error(`files mode: all offline providers failed; check installation, login or quota.\n${cliHint} For online inference, ${FILES_API_HINT}.\n${reasons.join('\n')}`),
+      'Log in to claude, codex or arcodex in a terminal and retry.';
+    const unused = available.filter(p => p.kind === 'api' && !allowedApis.has(p.id)).map(p => p.id);
+    throw Object.assign(new Error(`files mode: all offline providers failed; check installation, login or quota.\n${cliHint} Or ${FILES_API_HINT}.${unused.length ? ` Paid API not used: ${unused.join(', ')}.` : ''}\n${reasons.join('\n')}`),
       { sourceAttempts: stageAttempts, sourceResult: failures.get(slot.provider.id)?.sourceResult ?? stageAttempts[0]?.sourceResult });
   };
 
