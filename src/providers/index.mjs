@@ -88,6 +88,24 @@ function orderFilesProviders(available) {
 
 export const byId = Object.fromEntries(PROVIDERS.map((p) => [p.id, p]));
 
+// Files отдаёт воркеру содержимое файлов. Платный API получает его, только если назван по id в --provider:
+// auto, mixed и SWARM_PROVIDER согласием не считаются.
+export const namedApis = (spec) => new Set(String(spec ?? '').split(',').map((part) => part.trim().split(':')[0])
+  .filter((id) => byId[id]?.kind === 'api'));
+
+const FILES_CLIS = { 'arcodex-cli': 'arcodex', 'claude-cli': 'claude', 'codex-cli': 'codex', 'gemini-cli': 'gemini' };
+
+// Какие CLI не подошли files-режиму и почему, какие платные API намеренно не тронуты.
+export function filesProvidersHelp(available, { allowedApis = new Set(), remote = false, issue } = {}) {
+  const has = (id) => available.some((p) => p.id === id);
+  const lines = Object.entries(FILES_CLIS).map(([id, command]) => `- ${id}: ${!has(id) ? `\`${command}\` not found in PATH`
+    : remote && byId[id].localFiles ? 'can read the server\'s disk, not allowed for remote clients' : issue ?? 'available'}`);
+  if (has('agy-cli')) lines.push('- agy-cli: web access cannot be disabled');
+  const paid = available.filter((p) => p.kind === 'api' && !allowedApis.has(p.id)).map((p) => p.id);
+  if (paid.length) lines.push(`Paid API not used: ${paid.join(', ')}. To send file contents there and pay for it, name it: --provider ${paid[0]} (MCP: provider).`);
+  return lines.join('\n');
+}
+
 export const supportsCapability = (provider, capability) => provider?.capabilities?.[capability] !== false;
 
 export async function detectAvailable({ mode, kind } = {}) {
@@ -99,17 +117,20 @@ export async function detectAvailable({ mode, kind } = {}) {
 
 // Разбирает спецификацию вида "claude-cli", "codex-cli:gpt-5-mini", "mixed",
 // "claude-cli,agy-cli" → массив {provider, model}. Пустая строка = авто.
-export async function resolveProviders(spec, { available, mode, remote = false, includeFallbacks = false } = {}) {
+export async function resolveProviders(spec, { available, mode, remote = false, includeFallbacks = false, allowedApis = namedApis(spec) } = {}) {
   const avail = available ?? (await detectAvailable({ mode }));
   const explicit = spec !== undefined && spec !== null && !['', 'auto'].includes(spec.trim());
   let raw = (spec || process.env.SWARM_PROVIDER || 'auto').trim();
   if (!explicit && mode === 'files') {
     const parts = raw.split(',').map((p) => p.trim()).filter(Boolean);
-    const offlineParts = parts.filter((p) => !byId[p.split(':')[0]]?.webAlwaysOn);
+    const offlineParts = parts.filter((p) => {
+      const provider = byId[p.split(':')[0]];
+      return !provider?.webAlwaysOn && (provider?.kind !== 'api' || allowedApis.has(provider.id));
+    });
     raw = offlineParts.length ? offlineParts.join(',') : 'auto';
   }
   // Filter before auto selection and mixed family deduplication.
-  const compatible = avail.filter((p) => (mode !== 'files' || !p.webAlwaysOn) &&
+  const compatible = avail.filter((p) => (mode !== 'files' || (!p.webAlwaysOn && (p.kind !== 'api' || allowedApis.has(p.id)))) &&
     (!remote || !p.localFiles) && (mode !== 'web' || supportsCapability(p, 'search')));
   const requireCompatible = () => {
     if (compatible.length) return;
@@ -119,6 +140,9 @@ export async function resolveProviders(spec, { available, mode, remote = false, 
     }
     if (mode === 'files' && avail.every((p) => p.webAlwaysOn)) {
       throw new Error(`files mode: ${avail.map((p) => p.id).join(', ')} cannot run without web access; install arcodex or choose --provider claude-cli, codex-cli or gemini-cli.`);
+    }
+    if (mode === 'files' && avail.some((p) => p.kind === 'api' && !allowedApis.has(p.id))) {
+      throw new Error(`files mode: no free CLI can read the files. Install and log in to claude, codex or arcodex, then retry.\n${filesProvidersHelp(avail, { allowedApis, remote })}`);
     }
     throw new Error(`remote clients: ${avail.map((p) => p.id).join(', ')} cannot run with the required restrictions; use --provider claude-cli or an API provider`);
   };

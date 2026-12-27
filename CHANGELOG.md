@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## [0.5.0] - 2026-12-27
+
+- Files search works on macOS for free: Claude, Codex and arcodex run on your subscription inside the system `sandbox-exec`. They cannot read your other files and can write only to a temporary folder and what they need to start.
+- Files search never sends your files to a paid API on its own, on any system. If no free engine works, it stops and says which ones, why, and what to do.
+- **What to do by hand:** if you want a paid API in files search, name it every time: `--provider anthropic` (also `openai`, `google`, `openrouter`; in MCP the `provider` field). `auto`, `mixed` and `SWARM_PROVIDER=anthropic` do not count as permission. An API named in `--synth-provider` only writes the final answer from the workers' reports; it never reads files as a worker. `--provider claude-cli` no longer switches to the Anthropic API when a key is set; write `--provider claude-cli,anthropic` to allow it (the API then answers in place of Claude CLI, as before).
+- Web search and Linux isolation did not change.
+
 ## [0.4.0] - 2026-12-27
 
 - Web search through the free engines answers with links again instead of "No answer". The pages Claude found and opened are now passed on to the answer.

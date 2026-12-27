@@ -1,6 +1,6 @@
 {
   "name": "swarm-search",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Swarm search: parallel cheap LLM workers (Claude Haiku, GPT, Gemini) research a question or scan files, then one synthesizer writes the summary. Ships as an MCP server + Claude Code plugin.",
   "type": "module",
   "bin": {
@@ -21,7 +21,7 @@
     "node": "^22.23.4 || ^24.22.1 || >=26.12.1"
   },
   "scripts": {
-    "test": "node --test test/*.test.mjs",
+    "test": "node --test test/*.test.mjs tests/files-engine-isolation.test.mjs",
     "mcp": "node bin/swarm-search.mjs mcp",
     "smoke": "node bin/swarm-search.mjs providers",
     "bench": "node bench/bench.mjs"

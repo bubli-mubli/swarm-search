@@ -39,7 +39,7 @@ Minimal: `swarm_search({ query })`. Useful options:
 | `rounds` | `1` (default) or `2`. Use 2 when the question is contested, the answer depends on conflicting sources, or `provider` is `mixed` |
 | `round2` | `gaps` (default, cheap: auditor + a few follow-up workers) or `critique` (every worker reviews the others; N extra calls) |
 | `budget` | `fast` = 1 worker × 1 round; `deep` = 4 workers × 2 rounds; `extended` = 8 workers × 2 rounds. Omit for legacy auto sizing; `mode: "fast"` also works as a shortcut when no files/web/serp selector is needed |
-| `provider` | `auto` (first available), `mixed` (one per model family), or an id like `claude-cli`, `codex-cli`, `agy-cli`, `anthropic`, `openai`, `google`, `openrouter`; `id:model` pins a model |
+| `provider` | `auto` (first available), `mixed` (one per model family), or an id like `claude-cli`, `codex-cli`, `agy-cli`, `anthropic`, `openai`, `google`, `openrouter`; `id:model` pins a model. Files mode uses a paid API only when it is named here, so name one only if the user asked for it |
 | `synth_provider` / `synth_model` | stronger model for the final synthesis only |
 | `angles` | your own sub-questions, skips the planner |
 | `language` | force answer language |
