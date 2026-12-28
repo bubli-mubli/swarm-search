@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { runProcess } from '../src/providers/base.mjs';
 import { PROVIDERS, byId, resolveProviders } from '../src/providers/index.mjs';
+import { tempDir } from './helpers.mjs';
 
 const [agy, gemini, claude] = ['agy-cli', 'gemini-cli', 'claude-cli'].map((id) => byId[id]);
 
@@ -18,10 +19,7 @@ test('resolveProviders: files mode auto/mixed skip providers with always-on web'
 });
 
 test('files CLI auto skips agy and selects an available offline provider', async (t) => {
-  const scratch = fileURLToPath(new URL('../.scratch/', import.meta.url));
-  await mkdir(scratch, { recursive: true });
-  const dir = await mkdtemp(join(scratch, 'files-regression-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir(t);
   await writeFile(join(dir, 'server.mjs'), 'const port = 8787;\n');
   await writeFile(join(dir, 'agy'), `#!${process.execPath}\nthrow new Error('files must skip agy');\n`, { mode: 0o755 });
   await writeFile(join(dir, 'gemini'), `#!${process.execPath}
@@ -37,7 +35,7 @@ process.stdout.write(JSON.stringify({ response: 'Port 8787 (server.mjs:1)' }));
     fileURLToPath(new URL('../bin/swarm-search.mjs', import.meta.url)), 'run', 'port?',
     '--mode', 'files', '--paths', join(dir, 'server.mjs'), '--workers', '1', '--rounds', '1', '--rank', 'off', '--json',
   ], { timeoutMs: 10000, env: {
-    PATH: dir, TMPDIR: scratch, SWARM_PROVIDER: 'auto',
+    PATH: dir, TMPDIR: dir, SWARM_PROVIDER: 'auto',
     ANTHROPIC_API_KEY: '', OPENAI_API_KEY: '', GEMINI_API_KEY: '', GOOGLE_API_KEY: '', OPENROUTER_API_KEY: '',
   } });
   const { report, markdown } = JSON.parse(stdout);

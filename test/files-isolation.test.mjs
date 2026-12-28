@@ -10,15 +10,13 @@ import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
+import { tempDir } from './helpers.mjs';
 
 const cli = fileURLToPath(new URL('../bin/swarm-search.mjs', import.meta.url));
 const exec = promisify(execFile);
 
 async function fixture(t) {
-  const scratch = fileURLToPath(new URL('../.scratch/', import.meta.url));
-  await mkdir(scratch, { recursive: true });
-  const dir = await mkdtemp(join(scratch, 'files-isolation-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir(t);
   const [bin, corpus, outside, home, tmp] = ['bin', 'corpus', 'outside', 'home', 'tmp'].map(name => join(dir, name));
   await Promise.all([bin, corpus, outside, home, tmp].map(path => mkdir(path)));
   const documents = ['blue', 'red'].map(color => ({

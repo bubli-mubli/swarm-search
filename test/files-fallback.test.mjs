@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { runProcess } from '../src/providers/base.mjs';
 import { TOOLS } from '../src/mcp.mjs';
+import { tempDir } from './helpers.mjs';
 
 const cli = fileURLToPath(new URL('../bin/swarm-search.mjs', import.meta.url));
 const authFailure = 'process.stderr.write("Login required\\n"); process.exit(1);';
@@ -15,10 +16,7 @@ function providerCalls(stderr) {
 }
 
 async function fixture(t, behaviors = {}) {
-  const scratch = fileURLToPath(new URL('../.scratch/', import.meta.url));
-  await mkdir(scratch, { recursive: true });
-  const dir = await mkdtemp(join(scratch, 'fallback-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir(t);
   const path = join(dir, 'server.mjs');
   await writeFile(path, 'const port = 8787;\n');
   for (const id of ['claude', 'codex', 'gemini', 'agy']) {
