@@ -1308,7 +1308,11 @@ async function runSwarm(opts, { paths, mode, search }) {
           if (worker && outcome.status === 'ok') working.set(id, slot);
           return res;
         }
-      } else if (synthesizing) synthesisAttempts.push({ stage: label, ...attempt });
+      } else if (synthesizing) {
+        const synthesisAttempt = { stage: label, ...attempt };
+        rawSourceAttemptReasons.set(synthesisAttempt, rawSourceAttemptReasons.get(attempt));
+        synthesisAttempts.push(synthesisAttempt);
+      }
 
       const modelUnavailable = hasModelFallbacks && error && isModelUnavailable(error, outcome);
       if (modelUnavailable && index === 0 && modelFallbacks.length) {

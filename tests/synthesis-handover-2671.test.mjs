@@ -65,6 +65,7 @@ for (const [workers, failed] of [[4, 2], [5, 3]]) {
       'reason: .*arcodex-cli: http_error \\(HTTP 503\\)'));
     assert.match(first(markdown), /agy-cli: unknown_error, exit code 1/);
     assert.match(markdown, /agy-cli:\S+ — unknown_error \(agy exited with code 1: error: invalid model selection .*last stderr line\)/);
+    assert.match(markdown.split('## Synthesis provider failures')[1], /agy-cli:\S+ — unknown_error \(agy exited with code 1: /);
     assert.ok(!JSON.stringify({ markdown, report }).includes(secret));
     assert.equal(report.status, 'partial');
     assert.deepEqual({ ...report.partial, message: undefined }, { total: workers, answered: 2, failed, summary: true, message: undefined });
