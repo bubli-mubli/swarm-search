@@ -41,6 +41,7 @@ export function searchHeadline(search, { failed, total, russian } = {}) {
     ...(search.filesTotal ? [pick(`read ${search.filesViewed} of ${search.filesTotal} files`, `просмотрено файлов: ${search.filesViewed} из ${search.filesTotal}`)] : []),
     ...(scanned.length ? [`${pick('where', 'где')}: ${listPaths(scanned, ({ path }) => showPath(path))}`] : []),
     ...(issues ? [`${pick('paths not scanned', 'не просмотрены пути')}: ${issues}`] : []),
+    ...(search.outcome === 'empty' && failed ? [pick(`partial: ${total - failed} of ${total} workers answered`, `частично: ответили ${total - failed} из ${total} воркеров`)] : []),
     ...(total ? [`${pick('workers failed', 'сбои воркеров')}: ${failed}/${total}`] : []),
   ];
   return `${pick('No answer', 'ответа нет')} — ${parts.join('; ')}`;

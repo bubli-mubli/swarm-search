@@ -30,7 +30,7 @@ test('six workers fall through timeout and unknown_error to claude-cli', { timeo
   assert.ok(report.workers.every((worker) => worker.sourceAttempts.map((attempt) => attempt.sourceResult.status)
     .join(',') === 'timeout,unknown_error,ok'));
   assert.equal(arcodex.mock.callCount(), 7, 'six workers and synthesis try arcodex first');
-  assert.equal(agy.mock.callCount(), 7, 'six workers and synthesis try agy second');
+  assert.equal(agy.mock.callCount(), 6, 'six workers try agy second; synthesis goes straight to the engine that answered them (2671)');
   assert.equal(claude.mock.callCount(), 7);
   assert.ok(claudeTimeouts.every((timeoutMs) => timeoutMs === 1234), `unexpected claude timeouts: ${claudeTimeouts}`);
   assert.match(markdown, /workers on claude-cli/);

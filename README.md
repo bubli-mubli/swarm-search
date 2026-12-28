@@ -152,6 +152,20 @@ code-generated first line of an `empty` or `failed` files search comes before it
   `ranked files: kept/total kept, N dropped`, and the synthesizer is told coverage is partial.
   `rank: "on"` always orders files by relevance, `"off"` disables ranking.
 
+## Partial answers
+
+If the engine that writes the summary fails, the next allowed engine writes it, starting with one that
+already answered the workers of this run. Each engine is tried once per step, within the same time limit.
+A paid API becomes a spare only if you named it (`provider`, `synth_provider` or `SWARM_PROVIDER`) or
+chose `mixed`, which already includes it.
+
+If some workers failed or there is no summary, the first line says so, with the reason per engine:
+`Partial, the answer is incomplete: 2 of 5 workers answered, 3 failed; reason: arcodex-cli: http_error (HTTP 503)`.
+Without a summary it starts with `No answer — partial, …` and the raw worker reports follow. The same data
+is in `report.partial: { message, total, answered, failed, summary }`; the exit code stays 0. If nobody
+answered, the first line says `Search did not run` and the exit code is 1. For an `unknown_error` the text
+also shows the exit code and the beginning and end of the engine's error output, with keys and tokens hidden.
+
 ## Page URLs and SERP
 
 Web workers preserve page URLs (paths, query strings and fragments) in their text and

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## [0.5.3] - 2026-12-28
+
+- If the engine that writes the summary fails, the next allowed engine writes it, starting with the one that already answered the workers. Before, one failure could leave you with raw reports although another engine was working. A paid API is not used as a spare unless you named it.
+- If some workers failed or there is no summary, the first line says so: "Partial, the answer is incomplete: 2 of 5 workers answered, 3 failed; reason: …". If nobody answered, it says "Search did not run" with the reasons.
+- Instead of a bare `unknown_error` you see the exit code and the engine's own message. Keys and tokens are hidden.
+- JSON and MCP reports have a new optional field `partial`. Commands, options and the skill did not change. Nothing to do by hand after the update.
+
 ## [0.5.2] - 2026-12-28
 
 - Files search on macOS: Codex and arcodex should now answer themselves instead of falling back to Claude. The sandbox lets them read the Homebrew `openssl` settings of any version (it knew only `openssl@3`), and lets the arcodex proxy read the files next to it that it needs: `package.json`, `request-body.mjs`, `state.json`, `pauses.json`, `waf.json`. All of this is read-only; your other files stay closed. Checked by tests of the sandbox rules on Linux, not yet on a Mac.

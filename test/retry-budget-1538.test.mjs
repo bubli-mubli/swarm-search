@@ -9,7 +9,7 @@ const finding = { text: '- A finding (https://example.org/finding)' };
 const options = { query: 'Check a finding', angles: ['One'], rounds: 1 };
 const unavailable = () => new ProviderError('fixture: unavailable', { status: 503 });
 
-test('503 retries share four slots across planning, parallel workers and synthesis', async t => {
+test('503 retries share four slots across planning and parallel workers; synthesis still moves to the engine that answered', async t => {
   mockAvailable(t, ['arcodex-cli', 'agy-cli', 'claude-cli']);
   const angles = Array.from({ length: 8 }, (_, index) => `Angle ${index + 1}`);
   const primary = t.mock.method(byId['arcodex-cli'], 'complete', async () => { throw unavailable(); });
@@ -20,10 +20,13 @@ test('503 retries share four slots across planning, parallel workers and synthes
 
   const { report } = await swarmSearch({ query: options.query, rounds: 1 });
   assert.equal(primary.mock.callCount(), 10, 'planning, eight workers and synthesis get a first attempt');
-  assert.equal(fallback.mock.callCount(), 4, 'planning and all workers spend from the same retry budget');
+  const isSynthesis = ({ arguments: [{ system }] }) => system.startsWith('You are the synthesizer');
+  assert.equal(fallback.mock.calls.filter(call => !isSynthesis(call)).length, 4, 'planning and all workers spend from the same retry budget');
+  assert.equal(fallback.mock.calls.filter(isSynthesis).length, 1, '2671: a spent budget does not leave the run without a summary');
   assert.equal(last.mock.callCount(), 0);
   assert.equal(report.workers.filter(worker => worker.ok).length, 3);
-  assert.equal(report.synthesisFailure.stage, 'synthesis');
+  assert.equal(report.synthesisFailure, undefined);
+  assert.equal(report.synthesis.provider, 'agy-cli');
 });
 
 test('a hung request reaches the batch deadline and leaves no time for fallback or queued workers', async t => {

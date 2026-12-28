@@ -160,8 +160,9 @@ export async function callTool(name, args = {}, { onProgress, signal, remote = f
       filesRoots: remote ? filesRoots : undefined,
       remote,
     });
-    // Пустой или несостоявшийся поиск виден с первой строки: её собирает код, а не воркеры, поэтому она идёт до пометки.
-    const { outcome, message } = report.search ?? {};
+    // Пустой, неполный или несостоявшийся поиск виден с первой строки: её собирает код, а не воркеры, поэтому она идёт до пометки.
+    const { outcome } = report.search ?? {};
+    const message = report.search?.message ?? report.partial?.message;
     const text = message && markdown.startsWith(message)
       ? `${message}\n\n${UNTRUSTED_NOTE}${markdown.slice(message.length).trimStart()}` : UNTRUSTED_NOTE + markdown;
     return { content: [{ type: 'text', text }], structuredContent: report, ...(outcome === 'failed' ? { isError: true } : {}) };
