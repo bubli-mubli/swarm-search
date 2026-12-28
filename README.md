@@ -159,12 +159,17 @@ already answered the workers of this run. Each engine is tried once per step, wi
 A paid API becomes a spare only if you named it (`provider`, `synth_provider` or `SWARM_PROVIDER`) or
 chose `mixed`, which already includes it.
 
+In web search the last third of the run time (at most a minute) is kept for the summary: once it starts and at
+least one worker has answered, the remaining workers are stopped and reported as `timeout`.
+
 If some workers failed or there is no summary, the first line says so, with the reason per engine:
 `Partial, the answer is incomplete: 2 of 5 workers answered, 3 failed; reason: arcodex-cli: http_error (HTTP 503)`.
 Without a summary it starts with `No answer — partial, …` and the raw worker reports follow. The same data
 is in `report.partial: { message, total, answered, failed, summary }`; the exit code stays 0. If nobody
 answered, the first line says `Search did not run` and the exit code is 1. For an `unknown_error` the text
 also shows the exit code and the beginning and end of the engine's error output, with keys and tokens hidden.
+`model_unavailable` means the engine no longer has that model: it is not asked for it again in this run; set
+another one with `SWARM_AGY_MODEL` (the list is in `agy models`).
 
 ## Page URLs and SERP
 
@@ -211,7 +216,7 @@ SERP skips planning/synthesis and cannot be combined with file paths.
 |---|---|---|---|
 | `claude-cli` | `claude -p` (Claude Code CLI) | Claude subscription, `claude` in PATH | `haiku` |
 | `codex-cli` | `codex exec` (OpenAI Codex CLI) | ChatGPT subscription, `codex` in PATH | `gpt-6-luna` (`SWARM_CODEX_MODEL=` = your Codex default) |
-| `agy-cli` | `agy -p` (Google Antigravity CLI) | Antigravity login, `agy` in PATH | `gemini-3.8-flash-low` |
+| `agy-cli` | `agy -p` (Google Antigravity CLI) | Antigravity login, `agy` in PATH | `gemini-helium-low` |
 | `gemini-cli` | `gemini -p` (Gemini CLI) | Google login / `GEMINI_API_KEY` | `gemini-3.5-flash-lite` |
 | `anthropic` | Messages API | `ANTHROPIC_API_KEY` | `claude-haiku-5-5` |
 | `openai` | Responses API | `OPENAI_API_KEY` | `gpt-6-luna` |
@@ -413,7 +418,7 @@ These flags only affect diagnostics. For example, to use a writable worker direc
 | `SWARM_WORKERS` | unset = auto | fixed default worker count |
 | `SWARM_MAX_AUTO_WORKERS` | `8` | upper bound for auto sizing |
 | `SWARM_ROUNDS` / `SWARM_ROUND2` | `1` / `gaps` | default rounds and round-2 mode |
-| `SWARM_TIMEOUT_MS` | `180000` | per-call timeout |
+| `SWARM_TIMEOUT_MS` | `180000` | time limit for the whole run and for each call |
 | `SWARM_SHARD_CHARS` | `60000` | max characters per files-mode shard |
 | `SWARM_RANK` | `auto` | files-mode ranking: `auto` (only above `SWARM_RANK_CHARS`), `on`, `off` |
 | `SWARM_RANK_CHARS` | `480000` | corpus size that turns ranking on and the budget of kept files |
