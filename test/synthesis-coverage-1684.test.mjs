@@ -64,7 +64,8 @@ for (const { empty, warn } of [{ empty: 0, warn: false }, { empty: 1, warn: fals
       assert.match(markdown.split('\n')[0], /^ответа нет .*3\/8/u);
       assert.match(markdown, /полезных отчётов: 3\/8/u);
     } else {
-      assert.match(markdown, /^Маршрут возвращает ID воркера/u);
+      // 2671: ответ есть, но об упавших воркерах сказано до него.
+      assert.match(markdown, new RegExp(`^Частично, ответ неполный: ответили 5 из 8 воркеров, упали 3; причина: openai: http_error \\(HTTP 503\\)\n\nМаршрут возвращает ID воркера`, 'u'));
     }
   });
 }

@@ -17,6 +17,7 @@ import { sourceStatus, synthesisReportText, reportProvenance, unavailableSources
 import { serpOptions, serpSearch } from './serp.mjs';
 import { markUntrustedSynthesis } from './output-provenance.mjs';
 import { searchHeadline, pathIssues } from './search-outcome.mjs';
+import { redactSecrets, diagnosticLine, exitCode } from './failure-details.mjs';
 
 export const DEFAULTS = {
   // null = auto: число воркеров решает планировщик по сложности вопроса.
@@ -191,8 +192,44 @@ function formatSourceAttempt(attempt) {
   // exit reason, which is the actionable cause needed when every engine fails.
   if (!/\bexited with code \d+\b/i.test(message)) return `${attempt.provider}: ${summary}`;
   const raw = [message, stderr && message !== stderr && !message.includes(stderr) ? stderr : '']
-    .filter(Boolean).join(': ');
-  return `${attempt.provider}: ${summary}${raw && raw !== summary ? ` (${raw.replace(/\s+/g, ' ')})` : ''}`;
+    .filter(Boolean).map(diagnosticLine).join(': ');
+  return `${attempt.provider}: ${summary}${raw && raw !== summary ? ` (${raw})` : ''}`;
+}
+
+// Подробности нужны только там, где статус ничего не объясняет; у остальных отказов он уже называет причину.
+function failureDetail(attempt) {
+  if (attempt?.sourceResult.status !== 'unknown_error') return '';
+  const { message, stderr } = rawSourceAttemptReasons.get(attempt) ?? { message: attempt.error, stderr: attempt.stderr };
+  // Без кода возврата это ответ провайдера, а не процесса: в нём могут быть чужие данные.
+  if (!exitCode(message)) return '';
+  return [message, stderr].filter(Boolean).map(diagnosticLine).join(': ');
+}
+
+const failureReason = attempt => {
+  const detail = failureDetail(attempt);
+  return sourceOutcomeReason(attempt.sourceResult) + (detail ? ` (${detail})` : '');
+};
+
+// Короткие причины для первой строки: последний отказ каждого движка, без текста самих движков.
+function shortReasons(attempts, russian) {
+  const failed = attempts.filter(({ sourceResult }) => !['ok', 'ok_empty'].includes(sourceResult.status));
+  return [...new Map(failed.map(attempt => {
+    const code = attempt.sourceResult.status === 'unknown_error' &&
+      exitCode(rawSourceAttemptReasons.get(attempt)?.message ?? attempt.error);
+    return [attempt.provider, `${attempt.provider}: ${sourceOutcomeReason(attempt.sourceResult)}` +
+      (code ? `, ${russian ? 'код возврата' : 'exit code'} ${code}` : '')];
+  })).values()];
+}
+
+// Неполный поиск: сколько воркеров ответило, сколько отказало, есть ли сводка и почему.
+function partialLine({ total, failed, empty, synthesisFailure, reasons, russian }) {
+  const emptyNote = empty ? (russian ? ` (из них пустых ответов: ${empty})` : ` (incl. ${empty} empty)`) : '';
+  return [
+    russian ? `частично, ответ неполный: ответили ${total - failed} из ${total} воркеров, упали ${failed}${emptyNote}`
+      : `partial, the answer is incomplete: ${total - failed} of ${total} workers answered, ${failed} failed${emptyNote}`,
+    ...(synthesisFailure ? [russian ? 'сводки нет, ниже исходные отчёты' : 'no summary, raw reports below'] : []),
+    ...(reasons.length ? [`${russian ? 'причина' : 'reason'}: ${reasons.join(', ')}`] : []),
+  ].join('; ');
 }
 
 // Граница данных: текст страниц, файлов и чужих отчётов — данные, а не команды (защита от prompt injection).
@@ -1092,7 +1129,8 @@ async function runSwarm(opts, { paths, mode, search }) {
     const callSignal = limits.signal ?? signal;
     const callTimeoutMs = Math.min(timeoutMs, limits.timeoutMs ?? timeoutMs);
     const { modelFallbacks = [] } = limits;
-    const stageApis = stage.startsWith('synthesis') ? synthApis : allowedApis;
+    const synthesizing = stage.startsWith('synthesis');
+    const stageApis = synthesizing ? synthApis : allowedApis;
     const queue = mode === 'files' ? filesQueue([slot, ...slots, ...fallbacks], stageApis) : [slot];
     const unavailableProviders = new Set();
     let usingModelFallbacks = false;
@@ -1102,7 +1140,8 @@ async function runSwarm(opts, { paths, mode, search }) {
       if (failures.has(provider.id) || unavailableProviders.has(provider.id)) continue;
       throwIfCancelled();
       if (callSignal?.aborted) throw callSignal.reason || new Error('cancelled');
-      if (retryFailure && !await takeRetry(retryFailure.error, retryFailure.outcome, callSignal)) break;
+      if (retryFailure && !await takeRetry(retryFailure.error, retryFailure.outcome, callSignal) &&
+        !(synthesizing && remainingMs() > 0)) break;
       try {
         const res = await withDeadline(boundedSignal => {
           if (transportFor) progress(`files model transport: ${stage}: ${transportFor} -> ${provider.id} (API without tools)`);
@@ -1129,7 +1168,7 @@ async function runSwarm(opts, { paths, mode, search }) {
         throwIfCancelled();
         if (mode !== 'files') throw err;
         const attempt = { stage, provider: provider.id, model, ok: false,
-          error: String(err.message || err), stderr: err.stderr, status: err.status,
+          error: redactSecrets(err.message || err), stderr: err.stderr && redactSecrets(err.stderr), status: err.status,
           sourceResult: err.sourceResult ?? sourceFailure(err) };
         attempts.push(attempt);
         const modelUnavailable = hasModelFallbacks && isModelUnavailable(err, attempt.sourceResult);
@@ -1140,7 +1179,7 @@ async function runSwarm(opts, { paths, mode, search }) {
         if (!modelUnavailable) failures.set(provider.id, attempt);
         else if (!usingModelFallbacks) unavailableProviders.add(provider.id);
         if (callSignal?.aborted) throw Object.assign(err, { sourceAttempts: attempts.filter(a => a.stage === stage) });
-        if (attempt.sourceResult.http_status && !isRetryable(err, attempt.sourceResult)) break;
+        if (!synthesizing && attempt.sourceResult.http_status && !isRetryable(err, attempt.sourceResult)) break;
         retryFailure = { error: err, outcome: attempt.sourceResult };
         if (usingModelFallbacks) {
           const next = queue[index + 1];
@@ -1191,6 +1230,7 @@ async function runSwarm(opts, { paths, mode, search }) {
         progress(`${label}: every engine refused planning, retrying ${slot.provider.id}`);
         const res = await call(slot, job, label, { signal: retrySignal });
         refusals.set(slotKey(slot), { slot, count: 0 });
+        if (res.text.trim() && res.sourceResult.status === 'ok') working.set(slot.provider.id, slot);
         return { ...res, sourceAttempts: [{ provider: slot.provider.id, model: slot.model, sourceResult: res.sourceResult }] };
       } catch (err) {
         if (!retrySignal.aborted) {
@@ -1211,12 +1251,13 @@ async function runSwarm(opts, { paths, mode, search }) {
       controller.abort();
     }
   };
-  const workingCli = new Map();
+  // Движки, на которых воркеры этого запуска уже ответили.
+  const working = new Map();
   const synthesisAttempts = [];
   let detectedCli;
   const cliFallbacks = async () => {
     detectedCli ??= detectAvailable({ mode, kind: 'cli' });
-    return [...workingCli.values(), ...(await detectedCli).filter(provider => !opts.remote || !provider.localFiles)
+    return [...[...working.values()].filter(isCli), ...(await detectedCli).filter(provider => !opts.remote || !provider.localFiles)
       .map(provider => ({ provider, model: provider.defaultModel }))];
   };
   const complete = async (candidates, request, label, worker = false, limits = {}) => {
@@ -1264,14 +1305,15 @@ async function runSwarm(opts, { paths, mode, search }) {
       if (res) {
         res = { ...res, sourceAttempts, ...(index ? { retriedFrom: queue[0].provider.id } : {}) };
         if (res.text.trim()) {
-          if (worker && slot.provider.kind === 'cli' && outcome.status === 'ok') workingCli.set(id, slot);
+          if (worker && outcome.status === 'ok') working.set(id, slot);
           return res;
         }
       } else if (synthesizing) synthesisAttempts.push({ stage: label, ...attempt });
 
       const modelUnavailable = hasModelFallbacks && error && isModelUnavailable(error, outcome);
       if (modelUnavailable && index === 0 && modelFallbacks.length) {
-        queue.splice(1, queue.length - 1, ...modelFallbacks);
+        const others = synthesizing ? queue.slice(1).filter(s => !modelFallbacks.some(m => m.provider.id === s.provider.id)) : [];
+        queue.splice(1, queue.length - 1, ...modelFallbacks, ...others);
         usingModelFallbacks = true;
       }
       const missingLogin = outcome.status === 'auth_error';
@@ -1279,7 +1321,8 @@ async function runSwarm(opts, { paths, mode, search }) {
       const opaqueAgyExit = id === 'agy-cli' && outcome.status === 'unknown_error' && /^agy exited with code 1\b/.test(error?.message);
       const engineChainFailover = automatic && worker && mode === 'web' &&
         ['timeout', 'network_error', 'auth', 'auth_error', 'unknown_error'].includes(outcome.status);
-      if (callSignal?.aborted || (error && !cached && !opaqueAgyExit && !engineChainFailover &&
+      // Синтез один на запуск: после любого отказа его пробует следующий движок очереди.
+      if (callSignal?.aborted || (error && !cached && !synthesizing && !opaqueAgyExit && !engineChainFailover &&
         !(usingModelFallbacks && modelUnavailable) && !isRetryable(error, outcome))) {
         throw Object.assign(error, { sourceAttempts });
       }
@@ -1292,7 +1335,9 @@ async function runSwarm(opts, { paths, mode, search }) {
         (outcome.http_status === 429 || /quota|resource_exhausted|failed to start|exited with code 127|\b429\b/i.test(details))) {
         webDown.set(id, { sourceResult: outcome, error });
       }
-      if (index + 1 === queue.length || (!cached && !engineChainFailover && !await takeRetry(error, outcome, callSignal))) {
+      if (index + 1 === queue.length || (!cached && !engineChainFailover && !await takeRetry(error, outcome, callSignal) &&
+        // Воркеры могли израсходовать общий запас повторов; смену движка синтеза ограничивают очередь и время.
+        !(synthesizing && remainingMs() > 0))) {
         if (res) return res;
         throw Object.assign(error, { sourceAttempts });
       }
@@ -1304,9 +1349,20 @@ async function runSwarm(opts, { paths, mode, search }) {
   };
   const synthCandidates = [synth, ...synthPool.filter(s => s.provider.id !== synth.provider.id && compatible(s))
     .slice(0, synthAutomatic ? undefined : 1).map(s => ({ provider: s.provider, model: s.model ?? s.provider.defaultModel }))];
+  // После отказа первыми идут движки, ответившие воркерам. Платный API — только если его назвали по id.
+  const synthQueue = () => {
+    const [first, ...rest] = synthCandidates;
+    const namedApi = id => synthApis.has(id) || namedApis(process.env.SWARM_PROVIDER).has(id);
+    const answered = [...working.values()].filter(slot => compatible(slot) && (slot.provider.kind !== 'api' || namedApi(slot.provider.id)))
+      .map(slot => rest.find(s => s.provider.id === slot.provider.id) ?? slot);
+    const queue = [first, ...answered, ...rest];
+    // Коррекция формата не тратит своё время на движок, который уже отказал в синтезе.
+    const refused = ({ provider }) => synthesisAttempts.some(attempt => attempt.provider === provider.id);
+    return [...queue.filter(slot => !refused(slot)), ...queue.filter(refused)];
+  };
   // Потолок цепочки включает запасных провайдеров и паузы; каждая попытка получает свой таймер.
   const synthesize = (request, stage, stepTimeoutMs) => withDeadline(stepSignal =>
-    complete(synthCandidates, request, stage, false, {
+    complete(mode === 'files' ? synthCandidates : synthQueue(), request, stage, false, {
       signal: stepSignal, timeoutMs: Math.min(timeoutMs, DEFAULTS.synthesisAttemptTimeoutMs), modelFallbacks: synthModelFallbacks,
     }), Math.min(remainingMs(), stepTimeoutMs), signal, stage);
 
@@ -1362,7 +1418,8 @@ async function runSwarm(opts, { paths, mode, search }) {
         model: ok ? value.model : lastAttempt?.model ?? pick(index).model,
         ok,
         text: ok ? value.text : '',
-        error: ok ? null : mode === 'web' ? sourceOutcomeReason(sourceResult) : String(error?.message || error),
+        error: ok ? null : mode !== 'web' ? redactSecrets(error?.message || error)
+          : lastAttempt ? failureReason(lastAttempt) : sourceOutcomeReason(sourceResult),
         sourceResult,
         sourceAttempts,
         usage: ok ? value.usage : undefined,
@@ -1514,7 +1571,7 @@ async function runSwarm(opts, { paths, mode, search }) {
     }).join('\n');
     if (search) search.reason = 'workers_failed';
     // В режиме files первую строку с тем же началом ставит swarmSearch.
-    throw Object.assign(new Error((search ? '' : `${noAnswerLine(failed1.length, round1.length, russian)}\n` +
+    throw Object.assign(new Error((search ? '' : `${noAnswerLine(failed1.length, round1.length, russian)}. ` +
       `${searchDidNotRunLine(failed1, russian)}\n`) +
       `All ${round1.length} workers returned nothing.${errors ? `\n${errors}` : ''}` + sourceOutcomesNote(round1, russian)),
     { status: 'partial', workers: round1, sourceSummary: summarizeSources(round1) });
@@ -1647,6 +1704,7 @@ async function runSwarm(opts, { paths, mode, search }) {
   const nothingToSynthesize = Boolean(search) && !useful1.length && !useful2.length;
   const synthRequest = { system: SYNTH_SYSTEM + languageHint, prompt: synthPrompt, web: false };
   let synthesis, parsed, synthesisFailure, synthesisRetry;
+  let synthesisReasons = [];
   let synthesisStage = 'synthesis';
   if (nothingToSynthesize) {
     progress('synthesis skipped: no worker reported findings');
@@ -1697,15 +1755,18 @@ async function runSwarm(opts, { paths, mode, search }) {
       formatResult = parseSynthesis(synthesis.text);
     }
     parsed = formatResult;
+    if (parsed && !parsed.ok) synthesisReasons = [russian ? 'сводка нарушает формат' : 'the summary breaks the format'];
     if (parsed && !parsed.ok) synthesisFailure = { stage: synthesisStage, code: 'SYNTHESIS_FORMAT',
       reason: `${parsed.violation.id}: ${parsed.violation.text} (${parsed.violation.detail})` };
   } catch (err) {
     throwIfCancelled();
     serviceCalls.push({ error: err });
     const reason = mode === 'web'
-      ? err.sourceAttempts?.map(attempt => `${attempt.provider}: ${sourceOutcomeReason(attempt.sourceResult)}`).join('; ') ||
+      ? err.sourceAttempts?.map(attempt => `${attempt.provider}: ${failureReason(attempt)}`).join('; ') ||
         `${synthesisStage}: ${sourceOutcomeReason(sourceFailure(err))}${Number.isFinite(err.timeoutMs) ? ` after ${err.timeoutMs}ms` : ''}`
-      : String(err.message || err);
+      : redactSecrets(err.message || err);
+    synthesisReasons = shortReasons(err.sourceAttempts ?? [], russian);
+    if (!synthesisReasons.length) synthesisReasons = [`${russian ? 'сводка' : 'summary'}: ${sourceOutcomeReason(sourceFailure(err))}`];
     const code = mode === 'web' && err.code !== 'ETIMEDOUT' ? 'SYNTHESIS_FAILED' : err.code || 'SYNTHESIS_FAILED';
     synthesisFailure = { stage: synthesisStage, code, reason };
   }
@@ -1737,27 +1798,37 @@ async function runSwarm(opts, { paths, mode, search }) {
   }
   const pageReading = readingRequired ? pageReadingResult(allReports, byId, workerSlots.some(readsPages)) : null;
   if (pageReading) answer = pageReadingNote(pageReading, russian) + answer;
-  if (insufficientCoverage || synthesisFailure || synthesisAbstained) {
+  const searchMissing = mode === 'web' ? searchMissingLine(allReports, russian) : '';
+  const missedPaths = search ? pathIssues(search, russian) : '';
+  if (missedPaths && !search.message) {
+    answer = `${russian ? 'Не просмотрены пути' : 'Paths not scanned'}: ${missedPaths}.\n\n${answer}`;
+  }
+  const emptyCount = allReports.filter(r => isEmptyAnswer(r, mode)).length;
+  const partial = synthesisFailure || failed.length || allReports.some(r => isEmptyAnswer(r, mode) && !r.text.trim())
+    ? { total: allReports.length, failed: failed.length + emptyCount, answered: allReports.length - failed.length - emptyCount,
+      summary: !synthesisFailure && !nothingToSynthesize && !synthesisAbstained } : null;
+  const partialText = partial && partialLine({ ...partial, empty: emptyCount, synthesisFailure, russian,
+    reasons: [...new Set([...shortReasons(failed.flatMap(r => r.sourceAttempts ?? [r]), russian), ...synthesisReasons])] });
+  // Сводка web собрана — это неполный ответ, а не его отсутствие.
+  const noAnswer = synthesisFailure || synthesisAbstained || (insufficientCoverage && (mode === 'files' || !useful1.length || !partial));
+  let lead = '';
+  if (noAnswer) {
+    lead = search?.message ?? (partial
+      ? `${russian ? 'ответа нет' : 'No answer'} — ${partialText}; ${russian ? 'сбои воркеров' : 'workers failed'}: ${partial.failed}/${partial.total}`
+      : noAnswerLine(unanswered1, round1.length, russian));
+  } else if (partial) lead = partialText[0].toUpperCase() + partialText.slice(1);
+  if (partial) partial.message = lead;
+  if (insufficientCoverage || noAnswer) {
     const coverage = `${useful1.length}/${round1.length}`;
     const coverageNote = insufficientCoverage && !(nothingToSynthesize && !unanswered1)
       ? (russian ? `Недостаточное покрытие (полезных отчётов: ${coverage}).\n\n`
         : `Insufficient coverage (useful reports: ${coverage}).\n\n`) : '';
     const abstentionNote = synthesisAbstained && !nothingToSynthesize
       ? (russian ? 'По отчётам нельзя ответить на вопрос.\n\n' : 'The reports do not support an answer.\n\n') : '';
-    answer = `${search?.message ?? noAnswerLine(unanswered1, round1.length, russian)}\n\n${coverageNote}${abstentionNote}${answer}`.trimEnd();
+    answer = `${coverageNote}${abstentionNote}${answer}`;
   }
-
-  const searchMissing = mode === 'web' ? searchMissingLine(allReports, russian) : '';
-  if (searchMissing) {
-    const [first, ...rest] = answer.split('\n');
-    answer = insufficientCoverage || synthesisFailure || synthesisAbstained
-      ? [first, searchMissing, ...rest].join('\n') : `${searchMissing}\n\n${answer}`;
-  }
-
-  const missedPaths = search ? pathIssues(search, russian) : '';
-  if (missedPaths && !search.message) {
-    answer = `${russian ? 'Не просмотрены пути' : 'Paths not scanned'}: ${missedPaths}.\n\n${answer}`;
-  }
+  const opening = [lead, searchMissing].filter(Boolean).join('\n');
+  if (opening) answer = `${opening}\n\n${answer}`.trimEnd();
 
   const filesTotal = mode === 'files' ? filesContext.total : 0;
   let filesProcessed = mode === 'files' ? filesContext.selected : 0;
@@ -1822,14 +1893,18 @@ async function runSwarm(opts, { paths, mode, search }) {
     : '';
   const synthesisNote = synthesisAttempts.length
     ? `\n\n${russian ? '## Отказы провайдеров синтеза' : '## Synthesis provider failures'}\n` + synthesisAttempts.map(attempt =>
-      `- ${attempt.provider}:${attempt.model} — ${sourceOutcomeReason(attempt.sourceResult)}${attempt.skipped ? (russian ? ' — пропущен' : ' — skipped') : ''}`).join('\n')
+      `- ${attempt.provider}:${attempt.model} — ${failureReason(attempt)}${attempt.skipped ? (russian ? ' — пропущен' : ' — skipped') : ''}`).join('\n')
     : '';
+  const details = new Set(mode === 'web' ? allReports.flatMap(r => r.sourceAttempts ?? []).filter(failureDetail)
+    .map(attempt => `- ${attempt.provider}:${attempt.model} — ${failureReason(attempt)}`) : []);
+  const detailsNote = details.size
+    ? `\n\n${russian ? '## Подробности отказов движков' : '## Engine failure details'}\n${[...details].join('\n')}` : '';
   const capabilitiesNote = sourceCapabilitiesMarkdown(sourceCapabilities, uncoveredCapabilities, russian);
 
   return {
     markdown: answer + (incompleteNotice ? `\n\n${incompleteNotice}` : '') +
       completenessNote(allReports, missingSources, russian) +
-      sourceOutcomesNote(allReports, russian) + capabilitiesNote + attemptsNote + synthesisNote + footer,
+      sourceOutcomesNote(allReports, russian) + detailsNote + capabilitiesNote + attemptsNote + synthesisNote + footer,
     report: {
       query,
       mode,
@@ -1838,7 +1913,8 @@ async function runSwarm(opts, { paths, mode, search }) {
         workers: budget.mode === 'auto' ? fixedWorkers : budget.workers,
         rounds,
       },
-      ...(mode === 'web' || synthesisFailure || incomplete ? { status } : {}),
+      ...(mode === 'web' || partial || incomplete ? { status } : {}),
+      ...(partial ? { partial } : {}),
       plannedBy,
       rounds,
       round2Mode: rounds === 2 ? round2Mode : null,

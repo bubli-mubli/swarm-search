@@ -247,7 +247,8 @@ test('MCP HTTP: files mode is refused for remote clients, output is marked untru
   byId.fake = { id: 'fake', family: 'fake', defaultModel: 'm', detect: () => true, complete: async () => ({ text: '["a"]' }) };
   try {
     const res = await callTool('swarm_search', { query: 'q', provider: 'fake', workers: 1 });
-    assert.ok(res.content[0].text.startsWith(UNTRUSTED_NOTE));
+    // Сводка нарушила формат: строку о неполном ответе собирает код, она идёт до пометки (2671).
+    assert.ok(res.content[0].text.startsWith(`${res.structuredContent.partial.message}\n\n${UNTRUSTED_NOTE}`));
 
     // Удалённому клиенту не достаются CLI, которые сами читают диск сервера: ни воркерами, ни синтезом.
     const used = [];
