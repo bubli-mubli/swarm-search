@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## [0.5.5] - 2026-12-28
+
+- Files search on macOS: in the Homebrew `openssl` folders the sandbox now lets the engines read only `openssl.cnf`, the file Node needs to start. Version 0.5.2 opened the whole folder, including `private` and `certs`.
+- New tests repeat the macOS failure from 0.5.1, when Codex and arcodex handed files search over to Claude, and check that each now answers itself. They ran on Linux with a stand-in for the macOS sandbox, not yet on a Mac.
+- Linux, web search, commands, MCP and the skill did not change. Nothing to do by hand after the update.
+
 ## [0.5.4] - 2026-12-28
 
 - Antigravity is asked for a model that exists: the default is now `gemini-helium-low`, because `gemini-3.8-flash-low` no longer exists there. If you set `SWARM_AGY_MODEL` yourself, check that the name is still in `agy models`.

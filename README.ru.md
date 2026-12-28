@@ -127,7 +127,8 @@ GPT (Codex CLI / OpenAI API) и Gemini (Antigravity CLI / Gemini CLI / Gemini AP
 и синтеза не берётся.
 
 Порядок в files-режиме: arcodex → Claude CLI → Codex CLI → Gemini CLI. CLI работают в изоляции:
-на Linux через bubblewrap (`/usr/bin/bwrap`), на macOS через встроенный `sandbox-exec`. Без изоляции
+на Linux через bubblewrap (`/usr/bin/bwrap`), на macOS через встроенный `sandbox-exec`. На macOS
+из папок `openssl` в Homebrew открыт только `openssl.cnf`: его читает Node при старте. Без изоляции
 files-режим останавливается с ошибкой. Платный API (`anthropic`, `openai`, `google`, `openrouter`)
 получает содержимое файлов, только если назван в `--provider` (в MCP — `provider`); `auto`, `mixed`
 и `SWARM_PROVIDER` разрешением не считаются. API, названный только в `--synth-provider`, пишет итоговый
