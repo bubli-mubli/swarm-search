@@ -280,6 +280,59 @@ auto-approved in plan mode) and `gemini-cli` (reads the server's working directo
 for remote calls in every mode, workers and synthesis alike. Use `claude-cli` (web tools only) or
 an API provider; a pool with only those three CLIs fails with an error.
 
+## How to update
+
+What changed in each version, and whether you need to do anything by hand: [CHANGELOG.md](./CHANGELOG.md).
+
+**Claude Code plugin:**
+
+```bash
+claude plugin marketplace update jumplego && claude plugin update swarm-search@jumplego
+```
+
+The first half refreshes the plugin list. Without it Claude Code may look at a saved copy of the list
+and answer "already at the latest version". Restart Claude Code afterwards.
+
+**Clone (Codex, Antigravity and other MCP clients):**
+
+```bash
+git -C ~/swarm-search checkout main && git -C ~/swarm-search pull --ff-only
+```
+
+Restart the client afterwards.
+
+### Roll back to a previous version
+
+The examples return to `0.4.0`; put the version you need instead (the list is in CHANGELOG.md).
+
+**Plugin.** Keep the old version in a separate folder and point the plugin at it:
+
+```bash
+git clone https://github.com/jumpleGo/swarm-search ~/swarm-search-old
+cd ~/swarm-search-old
+git checkout "$(git log origin/main -m --first-parent --format=%h -S'"version": "0.4.0"' -- package.json | tail -1)"
+claude plugin marketplace add ~/swarm-search-old
+claude plugin update swarm-search@jumplego
+```
+
+Restart Claude Code and do not delete the folder: the plugin now runs from it and stays on this version.
+If the folder is already there, run `git -C ~/swarm-search-old fetch` instead of the first line.
+To return to the latest version:
+
+```bash
+claude plugin marketplace remove jumplego
+claude plugin marketplace add jumpleGo/swarm-search
+claude plugin install swarm-search@jumplego
+```
+
+**Clone.** The update command above brings the latest version back.
+
+```bash
+cd ~/swarm-search
+git fetch
+git checkout "$(git log origin/main -m --first-parent --format=%h -S'"version": "0.4.0"' -- package.json | tail -1)"
+```
+
 ## Usage
 
 ### MCP tool `swarm_search`
@@ -369,9 +422,15 @@ clients never get these providers (see above).
 
 ```bash
 npm test                       # unit tests (no network)
+npm run check:version          # part of npm test: changed code needs a new version and a CHANGELOG entry
+npm run check:live             # before a release: one real web and one real files request through claude-cli
 node bin/swarm-search.mjs providers
 node bin/swarm-search.mjs run "..." --workers 2
 ```
+
+The version check compares your branch with its common base with `origin/main`. If git or `origin/main` is
+missing it says "COMPARISON … NOT DONE" and fails; run `git fetch origin main`. `check:live` uses your
+Claude subscription, takes 1–3 minutes and exits 1 with the reason if either request gets no real answer.
 
 ### Offline fact evaluation
 

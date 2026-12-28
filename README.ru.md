@@ -266,6 +266,59 @@ ngrok http 8787          # или: cloudflared tunnel --url http://localhost:878
 Используй `claude-cli` (только веб-инструменты) или API-провайдера; пул только из этих трёх CLI
 завершится ошибкой.
 
+## Как обновить
+
+Что изменилось в каждой версии и нужно ли что-то сделать руками: [CHANGELOG.md](./CHANGELOG.md).
+
+**Плагин Claude Code:**
+
+```bash
+claude plugin marketplace update jumplego && claude plugin update swarm-search@jumplego
+```
+
+Первая половина обновляет список плагинов. Без неё Claude Code может посмотреть в сохранённую копию
+списка и ответить «already at the latest version». После обновления перезапусти Claude Code.
+
+**Клон (Codex, Antigravity и другие MCP-клиенты):**
+
+```bash
+git -C ~/swarm-search checkout main && git -C ~/swarm-search pull --ff-only
+```
+
+После обновления перезапусти клиент.
+
+### Как вернуться на прошлую версию
+
+В примерах это `0.4.0`; подставь нужную версию (список — в CHANGELOG.md).
+
+**Плагин.** Положи старую версию в отдельную папку и направь плагин на неё:
+
+```bash
+git clone https://github.com/jumpleGo/swarm-search ~/swarm-search-old
+cd ~/swarm-search-old
+git checkout "$(git log origin/main -m --first-parent --format=%h -S'"version": "0.4.0"' -- package.json | tail -1)"
+claude plugin marketplace add ~/swarm-search-old
+claude plugin update swarm-search@jumplego
+```
+
+Перезапусти Claude Code и не удаляй папку: плагин теперь работает из неё и остаётся на этой версии.
+Если папка уже есть, вместо первой строки выполни `git -C ~/swarm-search-old fetch`.
+Чтобы вернуться на последнюю версию:
+
+```bash
+claude plugin marketplace remove jumplego
+claude plugin marketplace add jumpleGo/swarm-search
+claude plugin install swarm-search@jumplego
+```
+
+**Клон.** Последнюю версию вернёт команда обновления выше.
+
+```bash
+cd ~/swarm-search
+git fetch
+git checkout "$(git log origin/main -m --first-parent --format=%h -S'"version": "0.4.0"' -- package.json | tail -1)"
+```
+
 ## Использование
 
 ### MCP-инструмент `swarm_search`
@@ -347,9 +400,15 @@ API проверяются параллельным открытием TCP/TLS (
 
 ```bash
 npm test                       # юнит-тесты, без сети
+npm run check:version          # входит в npm test: изменён код — нужны новая версия и запись в CHANGELOG
+npm run check:live             # перед выпуском: настоящие веб- и files-запрос через claude-cli
 node bin/swarm-search.mjs providers
 node bin/swarm-search.mjs run "..." --workers 2
 ```
+
+Проверка версии сравнивает ветку с её общей базой с `origin/main`. Если git или `origin/main` недоступны,
+она пишет «COMPARISON … NOT DONE» и падает; выполни `git fetch origin main`. `check:live` тратит подписку
+Claude, идёт 1–3 минуты и завершается с кодом 1 и причиной, если хотя бы один запрос остался без ответа.
 
 ### Проверка по известным фактам без вызова моделей
 
