@@ -163,9 +163,15 @@ chose `mixed`, which already includes it.
 In web search the last third of the run time (at most a minute) is kept for the summary: once it starts and at
 least one worker has answered, the remaining workers are stopped and reported as `timeout`.
 
-If some workers failed or there is no summary, the first line says so, with the reason per engine:
+If some workers failed or there is no summary, a web answer starts with `## Pages found`: each address the
+remaining workers returned, once, with what the worker wrote about it. `unverified (reason)` means the code did
+not confirm the page; `verified` means it found the worker's quote there. Addresses that the engine's own search
+log does not contain are left out. In MCP the untrusted-data note comes before this block.
+
+The next line (the first one in files mode or when there are no pages) gives the reason per engine:
 `Partial, the answer is incomplete: 2 of 5 workers answered, 3 failed; reason: arcodex-cli: http_error (HTTP 503)`.
-Without a summary it starts with `No answer — partial, …` and the raw worker reports follow. The same data
+Without a summary it starts with `No answer — partial, …` and the raw worker reports follow. If a web search
+found no pages, `No pages were found.` comes right after it. The same data
 is in `report.partial: { message, total, answered, failed, summary }`; the exit code stays 0. If nobody
 answered, the first line says `Search did not run` and the exit code is 1. For an `unknown_error` the text
 also shows the exit code and the beginning and end of the engine's error output, with keys and tokens hidden.

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { ProviderError } from '../src/providers/base.mjs';
 import { PROVIDERS, byId } from '../src/providers/index.mjs';
 import { swarmSearch } from '../src/swarm.mjs';
-import { callTool } from '../src/mcp.mjs';
+import { callTool, UNTRUSTED_NOTE } from '../src/mcp.mjs';
 import { installBinary, mockAvailable, setEnv } from '../test/helpers.mjs';
 
 const url = 'https://fixture.example/2671';
@@ -15,6 +15,12 @@ const isSynthesis = system => system.startsWith('You are the synthesizer');
 const reply = ({ system }) => system.startsWith('You split') ? { text: JSON.stringify(angles(5)) }
   : { text: isSynthesis(system) ? summary : finding };
 const first = text => text.split('\n')[0];
+// 2735: неполный ответ начинается со страниц воркеров, строка о неполноте идёт сразу под ними.
+const pagesBlock = new RegExp(`^## (?:Pages found|Найденные страницы)\\n.*\\n\\n- ${url} — Working engine found a result — (?:unverified|не проверено) \\(no_fetch\\)\\n\\n`);
+const afterPages = markdown => {
+  assert.match(markdown, pagesBlock);
+  return first(markdown.replace(pagesBlock, ''));
+};
 const synthesisCalls = mock => mock.mock.calls.filter(({ arguments: [{ system }] }) => isSynthesis(system)).length;
 
 // Движки без заглушки в тесте не запускаются: ни платные, ни настоящие.
@@ -61,9 +67,9 @@ for (const [workers, failed] of [[4, 2], [5, 3]]) {
     assert.equal(synthesisCalls(mocks['claude-cli']), 1);
     assert.equal(synthesisCalls(mocks['arcodex-cli']), 0, 'the engine that answered the workers goes first');
     assert.match(markdown, /Working engine found a result \[1\]/);
-    assert.match(first(markdown), new RegExp(`^Partial, the answer is incomplete: 2 of ${workers} workers answered, ${failed} failed; ` +
+    assert.match(afterPages(markdown), new RegExp(`^Partial, the answer is incomplete: 2 of ${workers} workers answered, ${failed} failed; ` +
       'reason: .*arcodex-cli: http_error \\(HTTP 503\\)'));
-    assert.match(first(markdown), /agy-cli: unknown_error, exit code 1/);
+    assert.match(afterPages(markdown), /agy-cli: unknown_error, exit code 1/);
     assert.match(markdown, /agy-cli:\S+ — unknown_error \(agy exited with code 1: error: invalid model selection .*last stderr line\)/);
     assert.match(markdown.split('## Synthesis provider failures')[1], /agy-cli:\S+ — unknown_error \(agy exited with code 1: /);
     assert.ok(!JSON.stringify({ markdown, report }).includes(secret));
@@ -72,18 +78,18 @@ for (const [workers, failed] of [[4, 2], [5, 3]]) {
   });
 }
 
-test('2671: every engine refuses synthesis — raw reports, and the first line says there is no summary', async t => {
+test('2671: every engine refuses synthesis — raw reports, and the line under the pages says there is no summary', async t => {
   const mocks = await veraCase(t, 4, async request => {
     if (isSynthesis(request.system)) throw new ProviderError('claude exited with code 7', { stderr: 'claude stderr tail' });
     return reply(request);
   });
   const { markdown, report } = await swarmSearch({ query: 'Что известно?', mode: 'web', workers: 4 });
-  assert.match(first(markdown), /^ответа нет — частично, ответ неполный: ответили 2 из 4 воркеров, упали 2; сводки нет, .*claude-cli: unknown_error, код возврата 7.*сбои воркеров: 2\/4$/);
+  assert.match(afterPages(markdown), /^ответа нет — частично, ответ неполный: ответили 2 из 4 воркеров, упали 2; сводки нет, .*claude-cli: unknown_error, код возврата 7.*сбои воркеров: 2\/4$/);
   assert.match(markdown, /## Исходные отчёты воркеров/);
   assert.match(markdown, /Working engine found a result/);
   assert.match(report.synthesisFailure.reason, /claude exited with code 7: claude stderr tail/);
   for (const id of ['agy-cli', 'arcodex-cli', 'claude-cli']) assert.equal(synthesisCalls(mocks[id]), 1, `${id} is tried once`);
-  assert.doesNotMatch(first(markdown), /ничего не найдено/i);
+  assert.doesNotMatch(afterPages(markdown), /ничего не найдено/i);
 });
 
 test('2671: nobody answered — the first line says the search did not run', async t => {
@@ -147,10 +153,11 @@ test('2671: the run deadline still ends the handover', async t => {
   assert.equal(synthesisCalls(mocks['claude-cli']), 0, 'no time left for another engine');
 });
 
-test('2671: MCP puts the partial line before the untrusted-data note', async t => {
+test('2671: MCP keeps the partial line; the untrusted-data note stays above the pages (2735)', async t => {
   await veraCase(t, 4);
   const { content, structuredContent, isError } = await callTool('swarm_search', { query: 'What is known?', mode: 'web', workers: 4 });
-  assert.match(first(content[0].text), /^Partial, the answer is incomplete: 2 of 4 workers answered/);
+  assert.ok(content[0].text.startsWith(UNTRUSTED_NOTE));
+  assert.match(afterPages(content[0].text.slice(UNTRUSTED_NOTE.length)), /^Partial, the answer is incomplete: 2 of 4 workers answered/);
   assert.equal(content[0].text.split(structuredContent.partial.message).length, 2, 'the line is not repeated');
   assert.equal(isError, undefined);
 });
