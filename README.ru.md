@@ -41,6 +41,11 @@ OpenRouter): отчёт используется с пометкой. `no-retrie
 `ответа нет — частично, …`, ниже идут исходные отчёты. То же лежит в `report.partial`, код возврата 0.
 Не ответил никто — `Поиск не состоялся` с причинами и код 1.
 
+В web-поиске последняя треть времени запуска (не больше минуты) остаётся сводке: если к этому моменту или позже
+ответил хотя бы один воркер, остальных останавливают и показывают как `timeout`. `model_unavailable` значит, что
+такой модели у движка больше нет: в этом запуске её повторно не спрашивают, другую задаёт `SWARM_AGY_MODEL`
+(список — `agy models`).
+
 Каждый воркер в `report.workers` / `report.round2` также возвращает
 `facts: [{text, line, source_url, fetched_at, status, reason?}]`. Для web-факта `ok`
 означает HTTP 200 и найденную цитату, `unavailable` — неудачную загрузку или явное
@@ -188,7 +193,7 @@ files-режим останавливается с ошибкой. Платны�
 |---|---|---|---|
 | `claude-cli` | `claude -p` (Claude Code CLI) | подписка Claude, `claude` в PATH | `haiku` |
 | `codex-cli` | `codex exec` (OpenAI Codex CLI) | подписка ChatGPT, `codex` в PATH | `gpt-6-luna` (`SWARM_CODEX_MODEL=` — модель из конфига Codex) |
-| `agy-cli` | `agy -p` (Google Antigravity CLI) | логин Antigravity, `agy` в PATH | `gemini-3.8-flash-low` |
+| `agy-cli` | `agy -p` (Google Antigravity CLI) | логин Antigravity, `agy` в PATH | `gemini-helium-low` |
 | `gemini-cli` | `gemini -p` (Gemini CLI) | логин Google / `GEMINI_API_KEY` | `gemini-3.5-flash-lite` |
 | `anthropic` | Messages API | `ANTHROPIC_API_KEY` | `claude-haiku-5-5` |
 | `openai` | Responses API | `OPENAI_API_KEY` | `gpt-6-luna` |
@@ -384,7 +389,7 @@ API проверяются параллельным открытием TCP/TLS (
 | `SWARM_WORKERS` | не задано = auto | фиксированное число воркеров по умолчанию |
 | `SWARM_MAX_AUTO_WORKERS` | `8` | верхняя граница для auto |
 | `SWARM_ROUNDS` / `SWARM_ROUND2` | `1` / `gaps` | раунды и режим второго раунда по умолчанию |
-| `SWARM_TIMEOUT_MS` | `180000` | таймаут одного вызова |
+| `SWARM_TIMEOUT_MS` | `180000` | предел времени на весь запуск и на каждый вызов |
 | `SWARM_SHARD_CHARS` | `60000` | максимум символов в одном шарде режима files |
 | `SWARM_RANK` | `auto` | ранжирование файлов: `auto` (только выше `SWARM_RANK_CHARS`), `on`, `off` |
 | `SWARM_RANK_CHARS` | `480000` | размер корпуса, с которого включается ранжирование, и бюджет оставляемых файлов |

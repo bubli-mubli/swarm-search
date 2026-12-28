@@ -1,5 +1,5 @@
 // Preserve raw worker diagnostics, but do not feed unavailable findings back to models.
-const FAILURE_STATUSES = new Set(['timeout', 'http_error', 'rate_limit', 'auth', 'auth_error', 'network_error', 'parse_error', 'unknown_error']);
+const FAILURE_STATUSES = new Set(['timeout', 'http_error', 'rate_limit', 'auth', 'auth_error', 'network_error', 'parse_error', 'model_unavailable', 'unknown_error']);
 
 // Normalize CLI/API diagnostics at the shared worker boundary. This does not decide retries.
 export function sourceFailure(error) {
@@ -10,6 +10,7 @@ export function sourceFailure(error) {
   if (code === 401 || code === 403) status = 'auth';
   else if (code === 402 || code === 429) status = 'rate_limit';
   else if (code >= 400 && code <= 599) status = 'http_error';
+  else if (/\bmodel \S+ is not recognized as a known model\b/i.test(text)) status = 'model_unavailable';
   else if (/\bagy exited with code 41\b|\bplease set an auth method\b|\bauthentication required\b|\blogin required\b|\bnot logged in\b/i.test(text)) status = 'auth_error';
   else if (error?.name === 'TimeoutError' || error?.name === 'AbortError' ||
     /timed?\s*out|timeout|ETIMEDOUT/i.test(diagnostics)) status = 'timeout';

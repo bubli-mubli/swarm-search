@@ -13,7 +13,7 @@ export const agyCli = {
   family: 'google',
   kind: 'cli',
   label: 'Antigravity CLI (Gemini Flash)',
-  defaultModel: process.env.SWARM_AGY_MODEL || 'gemini-3.8-flash-low',
+  defaultModel: process.env.SWARM_AGY_MODEL || 'gemini-helium-low',
   // search_web в agy считается безопасным и не выключается флагами — для files-шардов провайдер не берём.
   webAlwaysOn: true,
   // Инструменты чтения файлов в plan-режиме одобряются автоматически: удалённым клиентам MCP провайдер не даём.
