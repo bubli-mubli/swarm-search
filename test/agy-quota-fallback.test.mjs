@@ -5,6 +5,7 @@ import { swarmSearch } from '../src/swarm.mjs';
 import { installBinary, mockAvailable } from './helpers.mjs';
 import '../tests/agy-auth-fallback.test.mjs';
 import '../tests/synthesis-handover-2671.test.mjs';
+import '../tests/agy-model-2684.test.mjs';
 
 const quota = `process.stderr.write('429 RESOURCE_EXHAUSTED: Individual quota reached'); process.exit(3);`;
 

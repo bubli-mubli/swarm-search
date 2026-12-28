@@ -1331,6 +1331,8 @@ async function runSwarm(opts, { paths, mode, search }) {
       // Повтор с тем же именем модели бесполезен до конца запуска; другая модель движка может работать.
       const wrongModel = outcome.status === 'model_unavailable';
       const opaqueAgyExit = id === 'agy-cli' && outcome.status === 'unknown_error' && /^agy exited with code 1\b/.test(error?.message);
+      const agyQuotaSpent = id === 'agy-cli' && outcome.status === 'rate_limit' &&
+        /quota|resource_exhausted/i.test(`${error?.message || ''} ${error?.stderr || ''}`);
       const engineChainFailover = automatic && worker && mode === 'web' &&
         ['timeout', 'network_error', 'auth', 'auth_error', 'model_unavailable', 'unknown_error'].includes(outcome.status);
       // Синтез один на запуск: после любого отказа его пробует следующий движок очереди.
@@ -1340,7 +1342,7 @@ async function runSwarm(opts, { paths, mode, search }) {
       }
       if (missingLogin || budgetExhausted) webDown.set(id, { sourceResult: outcome, error });
       if (wrongModel) webDown.set(slotKey(slot), { sourceResult: outcome, error });
-      if (!usingModelFallbacks && mode === 'web' && (missingLogin || opaqueAgyExit || wrongModel || (synthesizing && budgetExhausted))) {
+      if (!usingModelFallbacks && mode === 'web' && (missingLogin || opaqueAgyExit || wrongModel || agyQuotaSpent || (synthesizing && budgetExhausted))) {
         queue.push(...(await cliFallbacks()).filter(unique));
       }
       const details = `${error?.message || ''} ${error?.stderr || ''}`;

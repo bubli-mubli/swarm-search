@@ -25,10 +25,10 @@ const refusal = 'process.stderr.write(`error: invalid model selection (--model "
   'as a known model or custom model in settings\\nAvailable models:\\n  Gemini Helium (Low)\\n`); process.exit(1);';
 
 // Движки как в живом запуске: SWARM_PROVIDER=agy-cli, agy не знает модель, arcodex отвечает 503. Остальные не вызываются.
-async function liveCase(t, claude, known = '') {
+async function liveCase(t, claude, known = '', refuse = refusal) {
   const dir = await installBinary(t, 'agy', `const model = args[args.indexOf('--model') + 1];
     fs.appendFileSync(process.env.TMPDIR + '/calls', model + '\\n');
-    if (model !== ${JSON.stringify(known)}) { ${refusal} }
+    if (model !== ${JSON.stringify(known)}) { ${refuse} }
     else process.stdout.write(JSON.stringify({ status: 'SUCCESS', response: ${JSON.stringify(finding)} }));`);
   mockAvailable(t, ['arcodex-cli', 'agy-cli', 'claude-cli']);
   t.mock.method(globalThis, 'fetch', async () => { throw new Error('offline fixture'); });
@@ -76,6 +76,17 @@ test('FAILS_ON_OLD 2684: only the wrong name is skipped, another model of the sa
   const { report } = await swarmSearch({ query: 'What is known?', provider: 'agy-cli:wrong,agy-cli:right', synthProvider: 'claude-cli', angles: angles(1) });
   assert.deepEqual(agyCalls(), ['wrong', 'right']);
   assert.deepEqual([report.workers[0].ok, report.workers[0].model], [true, 'right']);
+});
+
+test('FAILS_ON_OLD 2684: a spent agy quota hands the search over to the other engines', { timeout: 30_000 }, async t => {
+  // Живой ответ 28.12 на верное имя модели: код 3, недельная квота исчерпана.
+  const { agyCalls } = await liveCase(t, async request => reply(request), '',
+    "process.stderr.write('error: Individual quota reached. Resets in 2h53m3s.\\nAGY_ERROR: {\"status\":\"RESOURCE_EXHAUSTED\",\"error_code\":429}'); process.exit(3);");
+  const { report } = await swarmSearch({ query: 'What is known?', mode: 'web', workers: 4 });
+  assert.equal(agyCalls().length, 1);
+  assert.ok(report.workers.some(worker => worker.ok && worker.provider === 'claude-cli'));
+  assert.equal(report.synthesis.provider, 'claude-cli');
+  assert.equal(report.synthesisFailure, undefined);
 });
 
 test('FAILS_ON_OLD 2684: slow workers leave the working engine time to write the summary', { timeout: 30_000 }, async t => {
