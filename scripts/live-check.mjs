@@ -34,6 +34,12 @@ export function sourceLinks(markdown) {
   return [...new Set(section.match(/https?:\/\/[^\s)\]>]+/g) ?? [])];
 }
 
+// Почему отказал сам claude: в files вместо него мог ответить другой движок, и без этого причина терялась.
+function providerFailures(report) {
+  return (report.providerAttempts ?? []).filter(({ provider, ok }) => provider === PROVIDER && !ok)
+    .map(({ error, stderr }) => `\n${PROVIDER} failed: ${error}${stderr ? `\n${stderr.trim()}` : ''}`).join('');
+}
+
 // Причина провала или null, если ответ настоящий.
 export function failure(kind, { code, signal, stdout, stderr }, marker) {
   const log = stderr.split('\n').filter((line) => line.trim() && !line.startsWith('· ') && !line.startsWith('{')).join('\n');
@@ -41,7 +47,11 @@ export function failure(kind, { code, signal, stdout, stderr }, marker) {
   if (code !== 0) return log || `the CLI exited with code ${code} and no message`;
   let answer;
   try { answer = JSON.parse(stdout); } catch { return 'the CLI printed no valid JSON'; }
-  const { markdown, report } = answer;
+  const reason = answerFailure(kind, answer, marker);
+  return reason && reason + providerFailures(answer.report);
+}
+
+function answerFailure(kind, { markdown, report }, marker) {
   const firstLine = markdown?.trim().split('\n')[0];
   if (!firstLine) return 'the answer is empty';
   if (report.synthesisFailure) return `synthesis failed: ${report.synthesisFailure.reason}`;
