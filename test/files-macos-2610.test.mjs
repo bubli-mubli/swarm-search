@@ -2,13 +2,13 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, readdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { tempDir } from './helpers.mjs';
+import { packageConfigsAbove, tempDir } from './helpers.mjs';
 
 const cli = fileURLToPath(new URL('../bin/swarm-search.mjs', import.meta.url));
 const timeout = 20_000;
@@ -21,7 +21,6 @@ async function fixture(t, { sandbox } = {}) {
   const secret = join(home, 'private.txt');
   await writeFile(corpus, 'const port = 8787;\n');
   await writeFile(secret, 'host only');
-  await writeFile(join(dir, 'package.json'), '{"type":"commonjs"}');
   const env = { PATH: bin, HOME: home, TMPDIR: tmp, USER: 'fixture', HOST_ONLY: 'not for the sandbox',
     ANTHROPIC_API_KEY: 'fixture-not-a-key', OPENROUTER_API_KEY: 'fixture-not-a-key' };
   const log = join(dir, 'sandbox.log');
@@ -42,6 +41,16 @@ process.exit(result.status ?? 1);
     await writeFile(preload, `import fs from 'node:fs/promises';
 import children from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
+// Homebrew этой машины не виден: его etc лежит в каталоге теста, а настоящие пути возвращаются как на маке.
+const brew = ${JSON.stringify(join(dir, 'brew'))};
+const toBrew = path => /^\\/(?:opt\\/homebrew|usr\\/local)\\/(?:brew-)?etc(?:\\/|$)/.test(path) ? brew + path : path;
+for (const name of ['realpath', 'readdir', 'stat']) {
+  const original = fs[name];
+  fs[name] = async (path, ...args) => {
+    const result = await original(toBrew(path), ...args);
+    return name === 'realpath' && result.startsWith(brew + '/') ? result.slice(brew.length) : result;
+  };
+}
 const swap = path => path === '/usr/bin/sandbox-exec' ? ${JSON.stringify(sandbox === 'missing' ? join(dir, 'missing') : launcher)} : path;
 const { access } = fs;
 const { spawn, spawnSync } = children;
@@ -87,6 +96,7 @@ async function install(f, name) {
   }
   const pkg = join(f.dir, 'lib', 'node_modules', '@openai', 'codex');
   await mkdir(join(pkg, 'bin'), { recursive: true });
+  await writeFile(join(pkg, 'package.json'), '{"type":"commonjs"}');
   await writeFile(join(pkg, 'bin', 'codex.js'), engine(), { mode: 0o755 });
   await symlink(join(pkg, 'bin', 'codex.js'), join(f.bin, 'codex'));
   if (name === 'codex') {
@@ -95,7 +105,7 @@ async function install(f, name) {
     await Promise.all(login.map(path => writeFile(path, '')));
     return { runtime: [pkg, `${pkg}-darwin-${process.arch}`], login, extraWrite: [] };
   }
-  const login = ['config.json', 'proxy.mjs'].map(file => join(f.pool, file));
+  const login = ['config.json', 'proxy.mjs', 'package.json', 'request-body.mjs', 'state.json', 'pauses.json', 'waf.json'].map(file => join(f.pool, file));
   await Promise.all(login.map(path => writeFile(path, '')));
   const launcher = join(f.pool, 'bin', 'arcodex');
   await writeFile(launcher, '#!/bin/sh\nexec codex "$@"\n', { mode: 0o755 });
@@ -105,6 +115,11 @@ async function install(f, name) {
 
 const block = (profile, start) => profile.slice(profile.indexOf(start)).split('\n(')[0];
 const paths = text => [...text.matchAll(/\((?:subpath|literal) "([^"]+)"\)/g)].map(([, path]) => path);
+
+// Открыт ли файл на чтение хоть одним правилом профиля.
+const canRead = (profile, path) => profile.split('\n(').filter(rule => rule.startsWith('allow file-read*'))
+  .flatMap(rule => [...rule.matchAll(/\((subpath|literal) "([^"]+)"\)/g)])
+  .some(([, filter, allowed]) => path === allowed || (filter === 'subpath' && path.startsWith(`${allowed}/`)));
 
 for (const name of ['claude', 'codex', 'arcodex']) {
   test(`FAILS_ON_OLD 2610: macOS files runs ${name} inside sandbox-exec with a closed profile`, { timeout }, async t => {
@@ -124,6 +139,9 @@ for (const name of ['claude', 'codex', 'arcodex']) {
       assert.ok(workspace.startsWith(join(f.tmp, 'swarm-files-')));
       assert.equal(flag, '-p');
       assert.equal(command[0], runtime[0].endsWith('codex') && name === 'codex' ? join(runtime[0], 'bin', 'codex.js') : runtime[0]);
+      // Закрытый package.json выше заглушки не дал бы node 26 её запустить.
+      const [config] = packageConfigsAbove(dirname(command[0]));
+      assert.ok(!config || canRead(profile, config), `node cannot read ${config}`);
       assert.match(profile, /^\(version 1\)\n\(deny default\)\n/);
       assert.equal((profile.match(/\(/g)).length, (profile.match(/\)/g)).length, 'balanced profile');
       // Кроме закрытого списка, в профиле нет правил на чтение содержимого или запись без пути.
@@ -152,6 +170,58 @@ for (const name of ['claude', 'codex', 'arcodex']) {
     for (const path of login) await readFile(path);
   });
 }
+
+test('FAILS_ON_OLD 2644: macOS files opens Homebrew openssl settings of any version and nothing else in etc', { timeout }, async t => {
+  const f = await fixture(t, { sandbox: 'works' });
+  await install(f, 'codex');
+  const [arm, intel] = ['/opt/homebrew/etc', '/usr/local/brew-etc'];
+  const inBrew = path => join(f.dir, 'brew', path);
+  const folders = [`${arm}/openssl`, `${arm}/openssl@3`, `${arm}/openssl@4`, `${intel}/openssl@1.1`, `${intel}/openssl@12`,
+    `${arm}/nginx`, `${arm}/openssl-backup`, `${arm}/my-openssl@4`, `${intel}/nginx`];
+  for (const folder of folders) await mkdir(inBrew(folder), { recursive: true });
+  await writeFile(inBrew(`${arm}/openssl@7`), 'not a folder');
+  await mkdir(join(f.home, 'openssl@9'));
+  // Весь etc за ссылкой; ссылка на соседнюю версию; ссылки, уводящие к чужим файлам.
+  await symlink(inBrew(intel), inBrew('/usr/local/etc'));
+  await symlink('openssl@4', inBrew(`${arm}/openssl@5`));
+  await symlink('nginx', inBrew(`${arm}/openssl@6`));
+  await symlink(f.home, inBrew(`${arm}/openssl@8`));
+  await symlink(join(f.home, 'openssl@9'), inBrew(`${arm}/openssl@9`));
+
+  const { code, stderr } = await f.run('codex-cli');
+  assert.equal(code, 0, stderr);
+  const [{ profile }] = await f.calls();
+  for (const folder of folders.slice(0, 5)) assert.ok(canRead(profile, `${folder}/openssl.cnf`), `${folder} is closed`);
+  for (const path of [arm, intel, '/usr/local/etc', `${arm}/my.cnf`, `${arm}/openssl@7`, ...folders.slice(5).map(folder => `${folder}/secret`),
+    f.secret, join(f.home, 'openssl@9', 'key.pem'), join(f.home, '.ssh', 'id_ed25519'), join(f.home, '.zshrc'), join(f.home, 'project', '.env')]) {
+    assert.ok(!canRead(profile, path), `${path} is readable`);
+  }
+  assert.ok(!paths(block(profile, '(allow file-write*')).some(path => path.includes('openssl')), 'openssl settings stay read-only');
+});
+
+test('FAILS_ON_OLD 2644: macOS files opens to the arcodex proxy only its own files, read-only', { timeout }, async t => {
+  const f = await fixture(t, { sandbox: 'works' });
+  const { login } = await install(f, 'arcodex');
+  const [waf, closed] = [join(f.pool, 'waf.json'), ['.env', 'config.json.bak', 'claim.mjs', 'profiles/cookies'].map(name => join(f.pool, name))];
+  await rm(waf);
+  await symlink(f.secret, waf);
+  await rm(join(f.pool, 'pauses.json'));
+
+  const { code, stderr } = await f.run('arcodex-cli');
+  assert.equal(code, 0, stderr);
+  const [{ profile }] = await f.calls();
+  const missing = [waf, join(f.pool, 'pauses.json')];
+  for (const path of login) assert.equal(canRead(profile, path), !missing.includes(path), path);
+  for (const path of [f.pool, f.secret, f.corpus, ...closed]) assert.ok(!canRead(profile, path), `${path} is readable`);
+  assert.deepEqual(paths(block(profile, '(allow file-write*')).filter(path => path.startsWith(f.pool)), [join(f.pool, 'logs')]);
+});
+
+test('2644: CLI stubs live outside the repository with no package.json above them', async t => {
+  const dir = await tempDir(t);
+  assert.equal(dir, await realpath(dir));
+  assert.deepEqual(packageConfigsAbove(dir), []);
+  assert.ok(!dir.startsWith(fileURLToPath(new URL('../', import.meta.url))));
+});
 
 test('2610: macOS files gives only Claude its Keychain login and no network to a CLI without one', { timeout }, async t => {
   const f = await fixture(t, { sandbox: 'works' });

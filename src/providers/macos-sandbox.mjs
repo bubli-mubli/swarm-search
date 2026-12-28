@@ -1,20 +1,24 @@
 // Изоляция CLI в files-режиме на macOS через sandbox-exec: запрещено всё, что не перечислено в профиле.
 import { spawnSync } from 'node:child_process';
-import { access, constants, mkdir, mkdtemp, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { access, constants, lstat, mkdir, mkdtemp, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir, userInfo } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { bindCliSettings, findBinary, ProviderError, sandboxHome, sandboxPath, spawnProcess } from './base.mjs';
 
 const sandboxExec = '/usr/bin/sandbox-exec';
 
+const homebrewPrefixes = ['/opt/homebrew', '/usr/local'];
 const systemReads = [
   '/System', '/bin', '/sbin', '/usr/bin', '/usr/lib', '/usr/libexec', '/usr/sbin', '/usr/share',
   '/Library/Apple', '/Library/Keychains', '/Library/Preferences', '/private/etc',
   '/private/var/db/dyld', '/private/var/db/mds', '/private/var/db/timezone', '/private/var/run/resolv.conf', '/private/var/select',
   // Библиотеки Homebrew нужны node; данные служб (var) и остальной префикс закрыты.
-  ...['/opt/homebrew', '/usr/local'].flatMap(prefix =>
-    ['Cellar', 'lib', 'opt', 'share', 'etc/openssl@3', 'etc/ca-certificates'].map(name => join(prefix, name))),
+  ...homebrewPrefixes.flatMap(prefix =>
+    ['Cellar', 'lib', 'opt', 'share', 'etc/ca-certificates'].map(name => join(prefix, name))),
 ];
+const opensslName = /^openssl(?:@[\w.]+)?$/;
+// Что прокси arcodex читает рядом с собой кроме обязательных config.json и proxy.mjs; в разных его версиях набор разный.
+const poolReads = ['package.json', 'request-body.mjs', 'state.json', 'pauses.json', 'waf.json'];
 const machServices = [
   'com.apple.bsd.dirhelper', 'com.apple.logd', 'com.apple.system.logger', 'com.apple.system.notification_center',
   'com.apple.system.opendirectoryd.libinfo', 'com.apple.system.opendirectoryd.membership',
@@ -30,6 +34,22 @@ function quote(value) {
   return `"${value.replace(/[\\"]/g, '\\$&')}"`;
 }
 const rules = (filter, values) => values.map(value => `  (${filter} ${quote(value)})`).join('\n');
+
+// node из Homebrew при старте читает etc/openssl@<версия>/openssl.cnf; номер меняется с обновлением, поэтому каталоги ищем.
+// Ссылка, ведущая за пределы etc этого же Homebrew, ничего не открывает.
+async function opensslReads() {
+  const found = new Set();
+  for (const prefix of homebrewPrefixes) {
+    const etc = await realpath(join(prefix, 'etc')).catch(() => undefined);
+    if (!etc) continue;
+    for (const name of await readdir(etc).catch(() => [])) {
+      if (!opensslName.test(name)) continue;
+      const path = await realpath(join(etc, name)).catch(() => undefined);
+      if (path && dirname(path) === etc && opensslName.test(basename(path)) && (await stat(path)).isDirectory()) found.add(path);
+    }
+  }
+  return [...found];
+}
 
 // Все пути — после realpath: sandbox-exec сверяет настоящие пути, а /tmp и /var на macOS — ссылки.
 function seatbeltProfile({ runtime, read, write, online = false, keychain = false }) {
@@ -95,6 +115,9 @@ async function linkMacSettings(cmd, executable, home) {
   if (cmd === 'arcodex' && settings.online) {
     const pool = dirname(dirname(executable));
     settings.read.push(join(pool, 'config.json'), join(pool, 'proxy.mjs'));
+    for (const path of poolReads.map(name => join(pool, name))) {
+      if ((await lstat(path).catch(() => undefined))?.isFile()) settings.read.push(path);
+    }
     // Прокси не стартует без своего журнала.
     settings.write.push(join(pool, 'logs'));
     if (process.env.AGENTROUTER_CONNECT !== undefined) settings.env.AGENTROUTER_CONNECT = process.env.AGENTROUTER_CONNECT;
@@ -139,7 +162,7 @@ export async function runMacSandbox(cmd, args, options, shard, binary) {
       await symlink(helper, join(bin, 'codex'));
     }
     const { read, write, env, online, keychain } = await linkMacSettings(cmd, executable, home);
-    read.push(workspace);
+    read.push(workspace, ...await opensslReads());
     write.push(home, tmp);
     if (cmd === 'gemini' && args.at(-2) === '--policy') read.push(await realpath(args.at(-1)));
     if (cmd === 'arcodex' || cmd === 'codex') {

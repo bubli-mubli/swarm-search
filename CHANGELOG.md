@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## [0.5.2] - 2026-12-28
+
+- Files search on macOS: Codex and arcodex should now answer themselves instead of falling back to Claude. The sandbox lets them read the Homebrew `openssl` settings of any version (it knew only `openssl@3`), and lets the arcodex proxy read the files next to it that it needs: `package.json`, `request-body.mjs`, `state.json`, `pauses.json`, `waf.json`. All of this is read-only; your other files stay closed. Checked by tests of the sandbox rules on Linux, not yet on a Mac.
+- Tests no longer fail on macOS because of a `package.json` above the test CLIs.
+- Linux, web search, commands, MCP and the skill did not change. Nothing to do by hand after the update.
+
 ## [0.5.1] - 2026-12-27
 
 - README has a "How to update" section: one command for the Claude Code plugin, one for a clone (Codex, Antigravity), and how to go back to a previous version.
