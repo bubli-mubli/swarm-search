@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## [0.5.4] - 2026-12-28
+
+- Antigravity is asked for a model that exists: the default is now `gemini-helium-low`, because `gemini-3.8-flash-low` no longer exists there. If you set `SWARM_AGY_MODEL` yourself, check that the name is still in `agy models`.
+- A model the engine does not know is a separate reason, `model_unavailable`, with the model name and the engine's own message. The same name is not asked for again in this run, and another allowed engine answers instead.
+- When the Antigravity quota is used up, web search moves on to the other free engines.
+- The summary no longer loses its time to slow workers. In web search the last third of the run (at most a minute) is kept for it: once at least one worker has answered, the rest are stopped and shown as `timeout`.
+- Commands, options, MCP fields and the skill did not change. Nothing else to do by hand after the update.
+
 ## [0.5.3] - 2026-12-28
 
 - If the engine that writes the summary fails, the next allowed engine writes it, starting with the one that already answered the workers. Before, one failure could leave you with raw reports although another engine was working. A paid API is not used as a spare unless you named it.
