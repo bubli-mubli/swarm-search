@@ -12,6 +12,7 @@ import { needsPageReading, readsPages, pageReadingResult, pageReadingNote } from
 import { responseFormat, extractRefs } from './response-format.mjs';
 export { extractRefs } from './response-format.mjs';
 import { workerSources } from './web-sources.mjs';
+import { foundPages, foundPagesBlock } from './found-pages.mjs';
 import { sourceStatus, synthesisReportText, reportProvenance, unavailableSources, completenessNote,
   sourceFailure, sourceOutcomeReason, workerSourceResult, workerSourceResults, sourceOutcomes, summarizeSources, sourceOutcomesNote } from './source-provenance.mjs';
 import { serpOptions, serpSearch } from './serp.mjs';
@@ -1863,8 +1864,12 @@ async function runSwarm(opts, { paths, mode, search }) {
       ? (russian ? 'По отчётам нельзя ответить на вопрос.\n\n' : 'The reports do not support an answer.\n\n') : '';
     answer = `${coverageNote}${abstentionNote}${answer}`;
   }
-  const opening = [lead, searchMissing].filter(Boolean).join('\n');
+  // Неполный web-ответ начинается со страниц уцелевших воркеров; пометка о неполноте и причины идут под ними.
+  const pages = mode === 'web' && partial ? foundPages(allReports) : null;
+  const noPages = pages && !pages.length ? (russian ? 'Найденных страниц нет.' : 'No pages were found.') : '';
+  const opening = [lead, searchMissing, noPages].filter(Boolean).join('\n');
   if (opening) answer = `${opening}\n\n${answer}`.trimEnd();
+  if (pages?.length) answer = `${foundPagesBlock(pages, russian)}\n\n${answer}`;
 
   const filesTotal = mode === 'files' ? filesContext.total : 0;
   let filesProcessed = mode === 'files' ? filesContext.selected : 0;

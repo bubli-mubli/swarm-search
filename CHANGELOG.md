@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## [0.5.6] - 2026-12-28
+
+- An incomplete web answer (some workers failed or there is no summary) now starts with the pages the other workers found: the address, what the worker wrote about it, and whether the code confirmed the quote. The line about the incomplete answer and the reasons follow. If there are no pages, the answer says so.
+- In MCP such an answer starts with the note about untrusted data, because the page descriptions come from the web.
+- Complete answers, files search, commands, options, MCP fields and the skill did not change. Nothing to do by hand after the update.
+
 ## [0.5.5] - 2026-12-28
 
 - Files search on macOS: in the Homebrew `openssl` folders the sandbox now lets the engines read only `openssl.cnf`, the file Node needs to start. Version 0.5.2 opened the whole folder, including `private` and `certs`.
