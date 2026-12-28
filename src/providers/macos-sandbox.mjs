@@ -36,6 +36,7 @@ function quote(value) {
 const rules = (filter, values) => values.map(value => `  (${filter} ${quote(value)})`).join('\n');
 
 // node из Homebrew при старте читает etc/openssl@<версия>/openssl.cnf; номер меняется с обновлением, поэтому каталоги ищем.
+// Открываем только этот файл: рядом с ним лежат private и certs.
 // Ссылка, ведущая за пределы etc этого же Homebrew, ничего не открывает.
 async function opensslReads() {
   const found = new Set();
@@ -45,7 +46,7 @@ async function opensslReads() {
     for (const name of await readdir(etc).catch(() => [])) {
       if (!opensslName.test(name)) continue;
       const path = await realpath(join(etc, name)).catch(() => undefined);
-      if (path && dirname(path) === etc && opensslName.test(basename(path)) && (await stat(path)).isDirectory()) found.add(path);
+      if (path && dirname(path) === etc && opensslName.test(basename(path)) && (await stat(path)).isDirectory()) found.add(join(path, 'openssl.cnf'));
     }
   }
   return [...found];

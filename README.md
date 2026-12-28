@@ -81,7 +81,8 @@ no web tools, Codex gets `web_search="disabled"`, Gemini CLI gets a policy that 
 for files shards and synthesis.
 
 Files priority: arcodex → Claude CLI → Codex CLI → Gemini CLI. The CLIs run isolated: with bubblewrap
-(`/usr/bin/bwrap`) on Linux and with the built-in `sandbox-exec` on macOS. Without isolation files mode
+(`/usr/bin/bwrap`) on Linux and with the built-in `sandbox-exec` on macOS. On macOS the only file opened
+in the Homebrew `openssl` folders is `openssl.cnf`, which Node reads at startup. Without isolation files mode
 stops with an error. A paid API (`anthropic`, `openai`, `google`, `openrouter`) gets file contents only
 when `--provider` (MCP: `provider`) names it; `auto`, `mixed` and `SWARM_PROVIDER` are not
 permission. An API named only in `--synth-provider` writes the final answer from the reports and never

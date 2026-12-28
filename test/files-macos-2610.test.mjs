@@ -24,6 +24,8 @@ async function fixture(t, { sandbox } = {}) {
   const env = { PATH: bin, HOME: home, TMPDIR: tmp, USER: 'fixture', HOST_ONLY: 'not for the sandbox',
     ANTHROPIC_API_KEY: 'fixture-not-a-key', OPENROUTER_API_KEY: 'fixture-not-a-key' };
   const log = join(dir, 'sandbox.log');
+  // Файлы, которые поддельная песочница по-настоящему закрывает, если профиль их не открыл: [путь на диске, путь в профиле].
+  const guard = join(dir, 'guarded.json');
   if (sandbox) {
     const launcher = join(dir, 'fake-sandbox-exec');
     await writeFile(launcher, `#!${process.execPath}
@@ -34,7 +36,12 @@ ${sandbox === 'broken' ? "process.stderr.write('sandbox_apply: Operation not per
 if (rest[0] !== '--') process.exit(rest[0] === '/usr/bin/true' ? 0 : 64);
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ flag, profile, command: rest.slice(1), env: process.env, cwd: process.cwd(),
   work: fs.readdirSync('.') }) + '\\n');
+const canRead = ${canRead};
+const guarded = fs.existsSync(${JSON.stringify(guard)}) ? JSON.parse(fs.readFileSync(${JSON.stringify(guard)}, 'utf8')) : [];
+const closed = guarded.filter(([, path]) => !canRead(profile, path)).map(([file]) => file);
+for (const file of closed) fs.chmodSync(file, 0);
 const result = spawnSync(rest[1], rest.slice(2), { stdio: 'inherit' });
+for (const file of closed) fs.chmodSync(file, 0o644);
 process.exit(result.status ?? 1);
 `, { mode: 0o755 });
     const preload = join(dir, 'preload.mjs');
@@ -69,7 +76,7 @@ Object.defineProperty(process, 'platform', { value: 'darwin' });
     (error, stdout, stderr) => resolve({ code: error?.code ?? 0, stdout, stderr }));
   });
   const calls = async () => (await readFile(log, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(line => JSON.parse(line));
-  return { dir, bin, home, tmp, pool, corpus, secret, run, calls };
+  return { dir, bin, home, tmp, pool, corpus, secret, guard, run, calls };
 }
 
 // Поддельный CLI: отвечает как воркер или синтезатор, body выполняется до ответа.
@@ -197,6 +204,75 @@ test('FAILS_ON_OLD 2644: macOS files opens Homebrew openssl settings of any vers
     assert.ok(!canRead(profile, path), `${path} is readable`);
   }
   assert.ok(!paths(block(profile, '(allow file-write*')).some(path => path.includes('openssl')), 'openssl settings stay read-only');
+});
+
+for (const name of ['codex', 'arcodex']) {
+  test(`FAILS_ON_OLD 2689: macOS files is answered by ${name} itself, not by the spare engine`,
+    { skip: process.getuid?.() === 0 && 'root reads closed files', timeout }, async t => {
+      const f = await fixture(t, { sandbox: 'works' });
+      await install(f, 'claude');
+      await install(f, name);
+      // Как node 26 из Homebrew: без своего openssl.cnf не стартует.
+      const cnf = '/opt/homebrew/etc/openssl@4/openssl.cnf';
+      const cnfFile = join(f.dir, 'brew', cnf);
+      await mkdir(dirname(cnfFile), { recursive: true });
+      await writeFile(cnfFile, 'openssl_conf = default');
+      const guarded = [[cnfFile, cnf]];
+      await writeFile(join(f.dir, 'lib', 'node_modules', '@openai', 'codex', 'bin', 'codex.js'),
+        engine(`fs.readFileSync(${JSON.stringify(cnfFile)});`), { mode: 0o755 });
+      if (name === 'arcodex') {
+        // Прокси с двумя ключами: первый на паузе. Не прочитав файлы рядом, он берёт первый и получает 403, как в письме №6503.
+        const files = {
+          'package.json': '{"type":"module"}',
+          'config.json': '{"keys":["paused","working"]}',
+          'request-body.mjs': 'export const args = process.argv.slice(3);',
+          'state.json': '{}', 'waf.json': '{}', 'pauses.json': '{"paused":true}',
+          'proxy.mjs': `import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { args } from './request-body.mjs';
+const read = name => JSON.parse(readFileSync(new URL(name, import.meta.url), 'utf8'));
+let paused = {};
+try { read('./state.json'); read('./waf.json'); paused = read('./pauses.json'); } catch {}
+if (read('./config.json').keys.find(key => !paused[key]) !== 'working') {
+  console.error('HTTP 403: no access to the model');
+  process.exit(1);
+}
+process.exit(spawnSync(process.argv[2], args, { stdio: 'inherit' }).status ?? 1);
+`,
+        };
+        for (const [file, text] of Object.entries(files)) {
+          await writeFile(join(f.pool, file), text);
+          guarded.push([join(f.pool, file), join(f.pool, file)]);
+        }
+        await writeFile(join(f.pool, 'bin', 'arcodex'), `#!/bin/sh\nexec node ${JSON.stringify(join(f.pool, 'proxy.mjs'))} codex "$@"\n`, { mode: 0o755 });
+      }
+      await writeFile(f.guard, JSON.stringify(guarded));
+
+      const { code, stdout, stderr } = await f.run(`${name}-cli`);
+      assert.equal(code, 0, stderr);
+      const { report } = JSON.parse(stdout);
+      assert.deepEqual([report.workers[0].provider, report.synthesis.provider], [`${name}-cli`, `${name}-cli`]);
+      assert.ok(report.providerAttempts.every(({ ok }) => ok), JSON.stringify(report.providerAttempts));
+      assert.equal((await f.calls()).length, 2, 'the spare engine must not start');
+    });
+}
+
+test('FAILS_ON_OLD 2689: macOS files opens only openssl.cnf, not the keys and certificates next to it', { timeout }, async t => {
+  const f = await fixture(t, { sandbox: 'works' });
+  await install(f, 'codex');
+  const folders = ['/opt/homebrew/etc/openssl@3', '/opt/homebrew/etc/openssl@4', '/usr/local/etc/openssl@4'];
+  for (const folder of folders) await mkdir(join(f.dir, 'brew', folder, 'private'), { recursive: true });
+  const { code, stderr } = await f.run('codex-cli');
+  assert.equal(code, 0, stderr);
+  const [{ profile }] = await f.calls();
+  for (const folder of folders) {
+    assert.ok(canRead(profile, `${folder}/openssl.cnf`), `${folder}/openssl.cnf is closed`);
+    for (const name of ['', '/private/server.key', '/certs/own.pem', '/openssl.cnf.default']) {
+      assert.ok(!canRead(profile, folder + name), `${folder}${name} is readable`);
+    }
+  }
+  // cert.pem в папке openssl — ссылка сюда: node из Homebrew берёт отсюда корневые сертификаты.
+  assert.ok(canRead(profile, '/opt/homebrew/etc/ca-certificates/cert.pem'));
 });
 
 test('FAILS_ON_OLD 2644: macOS files opens to the arcodex proxy only its own files, read-only', { timeout }, async t => {
